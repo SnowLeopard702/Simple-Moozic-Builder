@@ -266,7 +266,7 @@ Update this section after completing each story.
 | US-004 | done | `e836167` | 2046 | tree_events_mixin.py | test_tree_events_mixin.py |
 | US-005 | done | `0c50167` | 1773 | build_mixin.py | test_build_mixin.py |
 | US-006 | done | `fc3703b` | 1229 | mix_builder.py | test_mix_builder.py |
-| US-007 | done | TBD | 486 | layout_mixin.py, song_table_mixin.py | test_ui_composition.py |
+| US-007 | done | `9b9075e` | 486 | layout_mixin.py, song_table_mixin.py | test_ui_composition.py |
 
 ---
 
