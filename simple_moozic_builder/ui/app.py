@@ -16,8 +16,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
-import traceback
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
