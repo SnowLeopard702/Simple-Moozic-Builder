@@ -1,0 +1,188 @@
+{
+  "project": "Simple Moozic Builder Refactor",
+  "branchName": "ralph/refactor-package-structure",
+  "description": "Refactor two monolithic Python files into a proper package structure: simple_moozic_builder/ with core/, audio/, image/, pz/, build/, cli/, and ui/ subpackages. Preserves all existing CLI and GUI behavior exactly.",
+  "userStories": [
+    {
+      "id": "US-001",
+      "title": "Create package skeleton with empty modules",
+      "description": "As a developer, I need the target package directory structure with empty __init__.py files so subsequent tasks can populate each module.",
+      "acceptanceCriteria": [
+        "simple_moozic_builder/ package directory exists with __init__.py",
+        "Subdirectories core/, audio/, image/, pz/, build/, cli/, ui/ all exist with __init__.py",
+        "__main__.py stub exists",
+        "python -c 'import simple_moozic_builder' succeeds",
+        "Original simple_moozic_builder.py still importable and unchanged"
+      ],
+      "priority": 1,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-002",
+      "title": "Extract core module (constants, paths, sanitize, config)",
+      "description": "As a developer, I need constants, path helpers, sanitization functions, dataclasses, and the BuildConfig dataclass in simple_moozic_builder/core/ so all other modules can import from a stable foundation.",
+      "acceptanceCriteria": [
+        "core/constants.py contains all module-level constants and AudioTrackEntry, BuildTrackEvent dataclasses",
+        "core/paths.py contains app_root, bundled_resource_root, ensure, bootstrap_runtime_folders, prune_empty_dirs, copy_file_if_exists, default_*_root functions",
+        "core/sanitize.py contains safe_song_stem (renamed from _safe_song_stem), sanitize_id, unique_sanitize_id, display_name_from_file, _pz_safe_display_text, _safe_audio_output_name",
+        "core/config.py contains BuildConfig dataclass with all fields from target architecture doc",
+        "from simple_moozic_builder.core import BuildConfig, AudioTrackEntry, BuildTrackEvent succeeds",
+        "from simple_moozic_builder.core.sanitize import safe_song_stem succeeds",
+        "Original simple_moozic_builder.py still works (backward compat)"
+      ],
+      "priority": 2,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-003",
+      "title": "Extract audio module",
+      "description": "As a developer, I need all audio-related code in simple_moozic_builder/audio/ so audio concerns are isolated and testable without importing the full monolith.",
+      "acceptanceCriteria": [
+        "audio/workspace.py contains audio_source_root, audio_cache_root, ensure_audio_workspace",
+        "audio/catalog.py contains refresh_song_catalog, collect_available_oggs, find_oggs",
+        "audio/decode.py contains _decode_to_pcm16, _resample_pcm16, backend detection helpers",
+        "audio/convert.py contains convert_audio_library, convert_single_audio_file, create_song_from_sources, rename_song_asset",
+        "audio/mix.py contains mix creation and mix metadata read/write functions",
+        "audio/ffmpeg.py contains _locate_ffmpeg, locate_ffplay, _candidate_binary_paths",
+        "from simple_moozic_builder.audio import refresh_song_catalog, convert_single_audio_file succeeds",
+        "No circular imports"
+      ],
+      "priority": 3,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-004",
+      "title": "Extract image module",
+      "description": "As a developer, I need all image processing code in simple_moozic_builder/image/ so compositing, effects, and workshop image generation are isolated.",
+      "acceptanceCriteria": [
+        "image/compositing.py contains detect_template_mask_and_bbox, compose_with_template, compose_item_album_with_skew, compose_record_with_mask_overlay",
+        "image/effects.py contains _apply_softlight_rgba, _clear_low_alpha_noise, _column_warp_trapezoid, _letterbox_square_image",
+        "image/cover.py contains _cover_crop, _cover_letterbox, _cover_square_resize, _square_letterbox, _save_hr_cover, _resolve_cover_choice",
+        "image/overlay.py contains _load_overlay_font, _wrap_text, _apply_mod_name_overlay",
+        "image/workshop.py contains render_workshop_square_image, write_workshop_images",
+        "from simple_moozic_builder.image import render_workshop_square_image succeeds",
+        "No circular imports"
+      ],
+      "priority": 4,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-005",
+      "title": "Extract pz module",
+      "description": "As a developer, I need all Project Zomboid mod structure generation code in simple_moozic_builder/pz/ so PZ-specific logic is isolated.",
+      "acceptanceCriteria": [
+        "pz/mod_layout.py contains build_mod_layout",
+        "pz/mod_info.py contains write_mod_info, standalone_core_defs_module_name, write_standalone_music_defs",
+        "pz/workshop_txt.py contains write_workshop, workshop_song_lines, _workshop_mix_table_lines, _workshop_mode_label",
+        "pz/bundle.py contains bundle_standalone_redundancy and variant pool helpers",
+        "from simple_moozic_builder.pz import build_mod_layout, write_mod_info succeeds",
+        "No circular imports"
+      ],
+      "priority": 5,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-006",
+      "title": "Extract shared build pipeline and refactor build modules",
+      "description": "As a developer, I need the shared ~60% of build_cassette/build_vinyl extracted into build/base.py, and each builder refactored into its own module, so format-specific and shared logic are clearly separated.",
+      "acceptanceCriteria": [
+        "build/base.py contains shared pipeline: validate_oggs, prepare_mod_structure, copy_audio_assets, write_music_definitions",
+        "build/cassette.py contains refactored build_cassette using shared pipeline",
+        "build/vinyl.py contains refactored build_vinyl using shared pipeline",
+        "build/orchestrator.py contains build_mod_from_config and build_mixed_from_config",
+        "from simple_moozic_builder.build import build_mixed_from_config succeeds",
+        "build_mixed_from_config callable with BuildConfig",
+        "No circular imports"
+      ],
+      "priority": 6,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-007",
+      "title": "Extract CLI module and wire up entry point",
+      "description": "As a developer, I need all CLI code in simple_moozic_builder/cli/ and a working __main__.py so the package can be run as python -m simple_moozic_builder.",
+      "acceptanceCriteria": [
+        "cli/parser.py contains parse_args()",
+        "cli/interactive.py contains _prompt_path, _prompt_text, _parse_yes_no, _parse_vinyl_art_placement",
+        "cli/main.py contains main() entry point",
+        "__main__.py calls cli.main.main()",
+        "python -m simple_moozic_builder --help shows argument help without error"
+      ],
+      "priority": 7,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-008",
+      "title": "Wire up package __init__.py with full public API",
+      "description": "As a library consumer, I need all previously-public symbols importable from simple_moozic_builder directly so backward compatibility is maintained.",
+      "acceptanceCriteria": [
+        "from simple_moozic_builder import BuildConfig, AudioTrackEntry, BuildTrackEvent succeeds",
+        "from simple_moozic_builder import safe_song_stem, app_root, bundled_resource_root succeeds",
+        "from simple_moozic_builder import audio_cache_root, bootstrap_runtime_folders, ensure_audio_workspace succeeds",
+        "from simple_moozic_builder import refresh_song_catalog, convert_single_audio_file, create_song_from_sources succeeds",
+        "from simple_moozic_builder import locate_ffplay, build_mixed_from_config, render_workshop_square_image succeeds",
+        "from simple_moozic_builder import default_assets_root, default_audio_root, default_cover_root, default_output_root succeeds"
+      ],
+      "priority": 8,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-009",
+      "title": "Decompose UI into component modules",
+      "description": "As a developer, I need the monolithic SimpleMoozicBuilderUI split into focused ui/ component modules so each concern is maintainable independently.",
+      "acceptanceCriteria": [
+        "ui/crash_log.py contains _write_crash_log, _enable_fatal_fault_log",
+        "ui/tooltip.py contains Tooltip class",
+        "ui/audio_preview.py contains _MiniAudioPreviewHandle and preview helpers",
+        "ui/project_state.py contains save/load, recent projects, session persistence logic",
+        "ui/song_table.py contains treeview drawing, selection, click handling logic",
+        "ui/song_management.py contains add/remove/move/convert/filter operations",
+        "ui/mix_builder.py contains MixBuilderDialog class (extracted from nested closures)",
+        "ui/build_panel.py contains preflight, config assembly, build_pack, progress logic",
+        "ui/workshop_copy.py contains workshop dir detection and copy",
+        "ui/app.py contains main SimpleMoozicBuilderUI class composing all components",
+        "python -m simple_moozic_builder.ui launches the GUI without error"
+      ],
+      "priority": 9,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-010",
+      "title": "Update simple_moozic_builder_ui.py to import from new package",
+      "description": "As a user, I need the existing simple_moozic_builder_ui.py entry point to continue working by importing from the new package structure.",
+      "acceptanceCriteria": [
+        "simple_moozic_builder_ui.py imports safe_song_stem (not _safe_song_stem) from new package",
+        "All imports in simple_moozic_builder_ui.py resolve correctly from new package",
+        "Launching simple_moozic_builder_ui.py directly still works"
+      ],
+      "priority": 10,
+      "passes": false,
+      "notes": ""
+    },
+    {
+      "id": "US-011",
+      "title": "Write test suite for non-UI modules",
+      "description": "As a developer, I need a pytest test suite covering core/, audio/, pz/, image/, build/, and cli/ so post-refactor correctness is verified automatically.",
+      "acceptanceCriteria": [
+        "tests/ directory exists with conftest.py and fixtures",
+        "Unit tests exist for core/sanitize.py, core/paths.py, core/config.py",
+        "Unit tests exist for pz/mod_layout.py, pz/mod_info.py, pz/workshop_txt.py",
+        "Integration test exists for build_mixed_from_config with minimal fixtures",
+        "pytest runs and passes with 0 failures",
+        "Test run completes in under 120 seconds"
+      ],
+      "priority": 11,
+      "passes": false,
+      "notes": ""
+    }
+  ]
+}
