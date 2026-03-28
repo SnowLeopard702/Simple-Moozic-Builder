@@ -1,0 +1,297 @@
+{
+  "title": "Decompose SimpleMoozicBuilderUI (ui/app.py) into focused modules",
+  "reference_doc": "DECOMPOSE.md — living reference with conventions, file map, progress tracker, and full method-to-line-number index. Read DECOMPOSE.md first, then this file for story details.",
+  "goal": "Reduce app.py from 2855 lines / 103 methods to a thin orchestrator (~400-500 lines) by extracting cohesive responsibility groups into sibling modules under simple_moozic_builder/ui/.",
+  "constraints": [
+    "Each user story must be completable in a single agent context window (~50k tokens of code + conversation).",
+    "All 127 existing tests must pass after every story (zero regressions).",
+    "No new runtime dependencies. No changes to the public API (SimpleMoozicBuilderUI import path stays the same).",
+    "Each extraction must be independently committable and testable.",
+    "The extraction order follows a strict dependency chain: leaf modules first, then modules that depend on them.",
+    "Every extracted module must have at least one unit test file validating its standalone behavior."
+  ],
+  "architecture_decision": "Use Python mixin classes for groups that need direct access to self (Tk widget state). Use plain modules with free functions for groups that can operate on passed-in data. The main SimpleMoozicBuilderUI class will inherit from multiple mixins and delegate to free functions, keeping app.py as a thin composition root.",
+  "dependency_graph_analysis": {
+    "summary": "103 methods share ~40 instance attributes. The dependency graph has 6 natural clusters with varying coupling to self.",
+    "clusters": {
+      "session_persistence": {
+        "methods": 20,
+        "lines": 251,
+        "self_attrs_touched": 41,
+        "coupling": "high — reads/writes nearly all form variables and track state",
+        "strategy": "mixin (SessionPersistenceMixin)"
+      },
+      "audio_preview": {
+        "methods": 6,
+        "lines": 83,
+        "self_attrs_touched": 10,
+        "coupling": "low — only preview_proc, preview_backend, preview_ffplay, track_rows, status_var",
+        "strategy": "mixin (AudioPreviewMixin)"
+      },
+      "tree_events": {
+        "methods": 14,
+        "lines": 285,
+        "self_attrs_touched": 30,
+        "coupling": "high — directly manipulates self.tree and track_settings",
+        "strategy": "mixin (TreeEventsMixin)"
+      },
+      "build_pipeline": {
+        "methods": 7,
+        "lines": 268,
+        "self_attrs_touched": 30,
+        "coupling": "high — reads form vars, writes preview widgets, calls convert_audio",
+        "strategy": "mixin (BuildPipelineMixin)"
+      },
+      "mix_builder_popup": {
+        "methods": 1,
+        "lines": 547,
+        "self_attrs_touched": 26,
+        "coupling": "medium — uses self for audio preview and file dialogs, but all widget state is local",
+        "strategy": "standalone class MixBuilderPopup(ctk.CTkToplevel) in its own module"
+      },
+      "workshop_output": {
+        "methods": 4,
+        "lines": 102,
+        "self_attrs_touched": 6,
+        "coupling": "low — only final_output_dir, out_dir, status_var, workshop_dir_override",
+        "strategy": "mixin (WorkshopOutputMixin)"
+      }
+    }
+  },
+  "stories": [
+    {
+      "id": "US-001",
+      "title": "Extract audio preview mixin",
+      "description": "Move the 6 audio preview methods (83 lines) into ui/audio_preview_mixin.py as AudioPreviewMixin. This is the leaf with the lowest coupling (10 self attrs, no cross-cluster deps). app.py inherits from AudioPreviewMixin.",
+      "methods_to_extract": [
+        "_start_audio_preview",
+        "_stop_audio_handle",
+        "_preview_unavailable_message",
+        "_active_preview_backend_name",
+        "start_preview_for_row",
+        "stop_preview"
+      ],
+      "target_file": "simple_moozic_builder/ui/audio_preview_mixin.py",
+      "estimated_lines": 90,
+      "depends_on": [],
+      "acceptance_criteria": [
+        "AudioPreviewMixin exists as importable class in ui/audio_preview_mixin.py",
+        "SimpleMoozicBuilderUI inherits from AudioPreviewMixin",
+        "app.py no longer contains any of the 6 extracted methods",
+        "All 127 tests pass",
+        "Manual smoke: python simple_moozic_builder_ui.py launches without error"
+      ],
+      "test_plan": "Add tests/unit/test_audio_preview_mixin.py: test _preview_unavailable_message returns correct strings for all backend combos, test _active_preview_backend_name returns expected values."
+    },
+    {
+      "id": "US-002",
+      "title": "Extract workshop output mixin",
+      "description": "Move the 4 workshop/output methods (102 lines) into ui/workshop_mixin.py as WorkshopOutputMixin. Second-lowest coupling (6 self attrs). Includes open_output_folder, _detect_default_workshop_dir, _resolve_workshop_dir, copy_to_workshop.",
+      "methods_to_extract": [
+        "open_output_folder",
+        "_detect_default_workshop_dir",
+        "_resolve_workshop_dir",
+        "copy_to_workshop"
+      ],
+      "target_file": "simple_moozic_builder/ui/workshop_mixin.py",
+      "estimated_lines": 110,
+      "depends_on": [],
+      "acceptance_criteria": [
+        "WorkshopOutputMixin exists in ui/workshop_mixin.py",
+        "SimpleMoozicBuilderUI inherits from WorkshopOutputMixin",
+        "app.py no longer contains any of the 4 extracted methods",
+        "All 127+ tests pass",
+        "Manual smoke: build a pack and click Open Output Folder / Copy to Workshop"
+      ],
+      "test_plan": "Add tests/unit/test_workshop_mixin.py: test _detect_default_workshop_dir returns None when no Zomboid dir exists, test it returns correct path when mocked."
+    },
+    {
+      "id": "US-003",
+      "title": "Extract session persistence mixin",
+      "description": "Move the 20 session persistence methods (251 lines) into ui/session_mixin.py as SessionPersistenceMixin. High coupling but self-contained cluster: snapshot, load, save, recent projects. This is the largest mixin but all methods call only each other + basic self attrs.",
+      "methods_to_extract": [
+        "_state_file",
+        "_recent_file",
+        "_saves_root",
+        "_pack_saves_root",
+        "_mix_saves_root",
+        "_mix_state_file",
+        "_project_snapshot",
+        "_apply_snapshot",
+        "_load_recent_projects",
+        "_save_recent_projects",
+        "_push_recent_project",
+        "_refresh_recent_menu",
+        "_write_project_file",
+        "_read_project_file",
+        "menu_save",
+        "menu_save_as",
+        "menu_load",
+        "_load_from_path",
+        "_save_last_session_state",
+        "_load_last_session_state"
+      ],
+      "target_file": "simple_moozic_builder/ui/session_mixin.py",
+      "estimated_lines": 270,
+      "depends_on": [],
+      "acceptance_criteria": [
+        "SessionPersistenceMixin exists in ui/session_mixin.py",
+        "SimpleMoozicBuilderUI inherits from SessionPersistenceMixin",
+        "app.py no longer contains any of the 20 extracted methods",
+        "All 127+ tests pass",
+        "Manual smoke: save project, load project, recent projects menu works"
+      ],
+      "test_plan": "Add tests/unit/test_session_mixin.py: test _project_snapshot returns dict with required keys, test _apply_snapshot round-trips, test _recent_file / _state_file return correct paths."
+    },
+    {
+      "id": "US-004",
+      "title": "Extract tree events mixin",
+      "description": "Move the 14 treeview event handler methods (285 lines) into ui/tree_events_mixin.py as TreeEventsMixin. Includes click/double-click/right-click handlers, inline rename editor, hover tips, keyboard shortcuts on tree.",
+      "methods_to_extract": [
+        "on_tree_select",
+        "on_tree_click",
+        "on_tree_double_click",
+        "on_tree_right_click",
+        "on_tree_release",
+        "on_tree_motion",
+        "on_tree_leave",
+        "on_delete_key",
+        "on_tree_select_all",
+        "_defer_native_dialog",
+        "begin_inline_song_rename",
+        "_show_hover_tip",
+        "_hide_hover_tip",
+        "_on_tree_ctrl_key"
+      ],
+      "target_file": "simple_moozic_builder/ui/tree_events_mixin.py",
+      "estimated_lines": 300,
+      "depends_on": ["US-001"],
+      "acceptance_criteria": [
+        "TreeEventsMixin exists in ui/tree_events_mixin.py",
+        "SimpleMoozicBuilderUI inherits from TreeEventsMixin",
+        "app.py no longer contains any of the 14 extracted methods",
+        "All existing tests pass",
+        "Manual smoke: click, double-click rename, right-click menu, hover tips all work"
+      ],
+      "test_plan": "Add tests/unit/test_tree_events_mixin.py: test _fuzzy_match logic (moved here or kept in app), test _selected_keys returns correct fallback behavior."
+    },
+    {
+      "id": "US-005",
+      "title": "Extract build pipeline mixin",
+      "description": "Move the 7 build pipeline methods (268 lines) into ui/build_mixin.py as BuildPipelineMixin. Includes preflight, config assembly, preview tile rendering, build_pack, convert_audio.",
+      "methods_to_extract": [
+        "_preflight",
+        "_compute_generation_counts",
+        "_build_config",
+        "_pick_default_preview_asset",
+        "_add_preview_tile",
+        "build_pack",
+        "convert_audio"
+      ],
+      "target_file": "simple_moozic_builder/ui/build_mixin.py",
+      "estimated_lines": 280,
+      "depends_on": ["US-001"],
+      "acceptance_criteria": [
+        "BuildPipelineMixin exists in ui/build_mixin.py",
+        "SimpleMoozicBuilderUI inherits from BuildPipelineMixin",
+        "app.py no longer contains any of the 7 extracted methods",
+        "All existing tests pass",
+        "Manual smoke: full build produces correct output folder"
+      ],
+      "test_plan": "Add tests/unit/test_build_mixin.py: test _preflight returns errors for empty mod_id, test _compute_generation_counts returns correct tuple, test _build_config returns dict with required keys."
+    },
+    {
+      "id": "US-006",
+      "title": "Extract Mix Builder popup into standalone class",
+      "description": "Move open_song_builder_popup (547 lines) into ui/mix_builder.py as class MixBuilderPopup(ctk.CTkToplevel). This is the single largest method in the file. Convert closures to methods, pass parent app reference for shared state access.",
+      "methods_to_extract": [
+        "open_song_builder_popup"
+      ],
+      "target_file": "simple_moozic_builder/ui/mix_builder.py",
+      "estimated_lines": 560,
+      "depends_on": ["US-001"],
+      "acceptance_criteria": [
+        "MixBuilderPopup class exists in ui/mix_builder.py",
+        "app.py open_song_builder_popup is replaced with a 3-line delegate that instantiates MixBuilderPopup",
+        "All existing tests pass",
+        "Manual smoke: Create Mix button opens popup, add files, build mix, save/load mix projects"
+      ],
+      "test_plan": "Add tests/unit/test_mix_builder.py: test mix_snapshot returns correct schema, test apply_mix_snapshot round-trips file list."
+    },
+    {
+      "id": "US-007",
+      "title": "Compose final app.py and verify full integration",
+      "description": "Final cleanup: app.py becomes a thin composition root that inherits from all 5 mixins, delegates the popup to MixBuilderPopup, and contains only __init__, _build_layout, _build_menu_bar, _bind_shortcuts, and the handful of small utility methods that don't belong elsewhere (~400-500 lines). Update ui/__init__.py. Run full test suite + manual smoke test of every feature.",
+      "methods_remaining_in_app": [
+        "__init__",
+        "_load_ui_icon",
+        "_build_layout",
+        "_build_menu_bar",
+        "_bind_shortcuts",
+        "_on_ctrl_s",
+        "_on_ctrl_o",
+        "_is_key",
+        "_on_ctrl_keypress",
+        "on_close",
+        "_update_selection_status_hint",
+        "_audio_file_dialog_initial_dir",
+        "_image_file_dialog_initial_dir",
+        "_song_status_for_paths",
+        "_register_linked_song",
+        "_move_song_to_bottom",
+        "add_song_files",
+        "_move_selected_rows",
+        "move_selected_songs_up",
+        "move_selected_songs_down",
+        "clear_selected_posters",
+        "clear_selected_b_sides",
+        "convert_selected_songs",
+        "remove_selected_songs",
+        "_pick_active_audio_dir",
+        "pick_audio_source",
+        "_refresh_audio_source_button_text",
+        "pick_poster",
+        "on_poster_preview_right_click",
+        "clear_workshop_poster",
+        "_update_top_poster_preview",
+        "manual_refresh_songs",
+        "refresh_songs",
+        "_fuzzy_match",
+        "_visible_rows",
+        "on_filter_change",
+        "_selected_keys",
+        "_redraw_tree",
+        "apply_global_vinyl_mask",
+        "toggle_global_vinyl_mask",
+        "_refresh_global_vinyl_mask_button",
+        "sort_by_column",
+        "bulk_set",
+        "_refresh_bulk_switches",
+        "apply_poster_to_all",
+        "apply_default_to_all",
+        "clear_preview",
+        "report_callback_exception",
+        "_apply_window_icon",
+        "_guard_popup_default_ctk_icon_reset"
+      ],
+      "estimated_lines_remaining": "~500",
+      "depends_on": ["US-001", "US-002", "US-003", "US-004", "US-005", "US-006"],
+      "acceptance_criteria": [
+        "app.py is under 600 lines",
+        "All 127+ existing tests pass",
+        "All new unit tests pass (one per extracted module)",
+        "Manual smoke: full workflow — add songs, configure, build, copy to workshop, save/load project, create mix",
+        "python -m simple_moozic_builder CLI still works",
+        "python simple_moozic_builder_ui.py GUI still works"
+      ],
+      "test_plan": "Run full test suite. Add tests/smoke/test_ui_composition.py that imports SimpleMoozicBuilderUI and verifies it has all expected public methods from every mixin."
+    }
+  ],
+  "execution_notes": {
+    "story_sizing": "Each story targets 80-300 lines of code movement. US-006 (Mix Builder) is the largest at ~560 lines but is a single cohesive unit. All stories fit within a single agent context window.",
+    "parallelism": "US-001, US-002, US-003 have no inter-dependencies and can be executed in parallel. US-004 and US-005 depend on US-001 (audio preview). US-006 depends on US-001. US-007 depends on all.",
+    "test_strategy": "After each story: run python3 -m pytest --tb=short -q. If any test fails, fix before moving to the next story. New tests target the extracted module in isolation (mock self attrs where needed).",
+    "rollback": "Each story is one commit. If a story breaks something unfixable, git revert the commit and re-plan.",
+    "mixin_pattern": "Each mixin class uses no __init__. It assumes self has the required attrs (set by SimpleMoozicBuilderUI.__init__). Type hints use TYPE_CHECKING imports to avoid circular deps. Each mixin file has a module docstring listing the self attrs it expects."
+  }
+}
