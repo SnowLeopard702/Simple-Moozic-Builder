@@ -58,3 +58,7 @@ push_release*.ps1
 *.zip
 _tmp*/
 _tmp_*.ogg
+
+# Refactoring planning artifacts
+DECOMPOSE.md
+prd.json

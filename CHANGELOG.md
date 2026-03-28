@@ -7,6 +7,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased] — UI layer decomposition
+
+### Changed
+- `simple_moozic_builder/ui/app.py` reduced from 2855 lines to 486 lines (composition root only)
+- `SimpleMoozicBuilderUI` now composes behaviour through eight focused mixin/subclasses rather than a single monolithic class
+
+### Added
+- `ui/audio_preview_mixin.py` — `AudioPreviewMixin`: audio preview playback (6 methods)
+- `ui/workshop_mixin.py` — `WorkshopOutputMixin`: output folder and workshop copy logic (4 methods)
+- `ui/session_mixin.py` — `SessionPersistenceMixin`: save/load, recent projects, session state (20 methods)
+- `ui/tree_events_mixin.py` — `TreeEventsMixin`: treeview interaction, inline rename, hover tips (14 methods)
+- `ui/build_mixin.py` — `BuildPipelineMixin`: pack build, audio conversion, preview tiles (7 methods)
+- `ui/mix_builder.py` — `MixBuilderPopup`: standalone `CTkToplevel` subclass extracted from inline closure
+- `ui/layout_mixin.py` — `LayoutMixin`: full widget layout and menu bar construction
+- `ui/song_table_mixin.py` — `SongTableMixin`: song catalog, treeview rendering, sort/filter/bulk ops (25 methods)
+- `ui/constants.py` — module-level UI constants shared across mixin modules
+- 11 new smoke tests in `tests/smoke/test_ui_composition.py` verifying mixin presence on composed class
+- 96 new unit tests across mixin-specific test files (223 total, up from 127)
+
+---
+
 ## [Unreleased] — package refactor
 
 ### Changed
