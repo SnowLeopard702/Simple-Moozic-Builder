@@ -18,3 +18,4 @@ echo
 echo "Setup complete."
 echo "Activate venv: source .venv/bin/activate"
 echo "Run app:       python simple_moozic_builder_ui.py"
+echo "Run CLI:       python -m simple_moozic_builder"

@@ -8,11 +8,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import time
-import traceback
-import faulthandler
-import atexit
-from datetime import datetime
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -54,6 +49,9 @@ from simple_moozic_builder.audio.convert import (
 from simple_moozic_builder.audio.ffmpeg import locate_ffplay
 from simple_moozic_builder.image.workshop import render_workshop_square_image
 from simple_moozic_builder.build.orchestrator import build_mixed_from_config
+from simple_moozic_builder.ui.crash_log import _write_crash_log, _enable_fatal_fault_log
+from simple_moozic_builder.ui.audio_preview import _MiniAudioPreviewHandle
+from simple_moozic_builder.ui.tooltip import Tooltip
 
 
 STATE_SCHEMA_VERSION = 1
@@ -61,178 +59,11 @@ LAST_STATE_FILENAME = ".smb_last_state.json"
 LAST_MIX_STATE_FILENAME = ".smb_last_mix_state.json"
 RECENT_LIST_FILENAME = ".smb_recent.json"
 RECENT_LIMIT = 20
-CRASH_LOG_FILENAME = "simple_moozic_builder_crash.log"
-FATAL_LOG_FILENAME = "simple_moozic_builder_fatal.log"
 MAX_PREVIEW_TILES = 80
 
 KEYCODE_A = 65
 KEYCODE_S = 83
 KEYCODE_O = 79
-
-
-def _write_crash_log(
-    exc_type, exc_value, exc_traceback, context: str = "Unhandled exception"
-) -> Path:
-    log_path = app_root() / CRASH_LOG_FILENAME
-    lines = traceback.format_exception(exc_type, exc_value, exc_traceback)
-    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with log_path.open("a", encoding="utf-8") as f:
-        f.write(f"\n[{stamp}] {context}\n")
-        f.writelines(lines)
-    return log_path
-
-
-_FAULT_HANDLER_STREAM = None
-
-
-def _enable_fatal_fault_log() -> None:
-    global _FAULT_HANDLER_STREAM
-    if _FAULT_HANDLER_STREAM is not None:
-        return
-    log_path = app_root() / FATAL_LOG_FILENAME
-    stream = log_path.open("a", encoding="utf-8")
-    _FAULT_HANDLER_STREAM = stream
-    faulthandler.enable(file=stream, all_threads=True)
-    atexit.register(stream.close)
-
-
-class _MiniAudioPreviewHandle:
-    def __init__(self, audio_path: Path):
-        self._audio_path = audio_path
-        self._stop_event = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._device = None
-        self._start()
-
-    def _start(self) -> None:
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def _run(self) -> None:
-        if miniaudio is None:
-            return
-        try:
-            stream = miniaudio.stream_file(str(self._audio_path))
-            self._device = miniaudio.PlaybackDevice()
-            self._device.start(stream)
-            while not self._stop_event.is_set():
-                time.sleep(0.05)
-        except Exception:
-            pass
-        finally:
-            dev = self._device
-            self._device = None
-            if dev is not None:
-                try:
-                    dev.close()
-                except Exception:
-                    pass
-
-    def terminate(self) -> None:
-        self._stop_event.set()
-
-    def kill(self) -> None:
-        self._stop_event.set()
-
-    def wait(self, timeout: float | None = None) -> None:
-        t = self._thread
-        if t is None:
-            return
-        t.join(timeout=timeout)
-
-
-class Tooltip:
-    _active: "Tooltip | None" = None
-
-    def __init__(self, widget, text: str):
-        self.widget = widget
-        self.text = text
-        self.tipwindow: tk.Toplevel | None = None
-        self._hide_job: str | None = None
-        self.widget.bind("<Enter>", self._show, add="+")
-        self.widget.bind("<Motion>", self._move, add="+")
-        self.widget.bind("<Leave>", self._hide, add="+")
-
-    def _show(self, event=None) -> None:
-        if self._hide_job is not None:
-            try:
-                self.widget.after_cancel(self._hide_job)
-            except Exception:
-                pass
-            self._hide_job = None
-        if Tooltip._active is not None and Tooltip._active is not self:
-            Tooltip._active._hide_immediate()
-        if self.tipwindow or not self.text:
-            return
-        x = (
-            (event.x_root + 12)
-            if event is not None
-            else (self.widget.winfo_rootx() + 16)
-        )
-        y = (
-            (event.y_root + 18)
-            if event is not None
-            else (self.widget.winfo_rooty() + self.widget.winfo_height() + 6)
-        )
-        self.tipwindow = tw = tk.Toplevel(self.widget)
-        tw.wm_overrideredirect(True)
-        tw.wm_geometry(f"+{x}+{y}")
-        label = tk.Label(
-            tw,
-            text=self.text,
-            justify=tk.LEFT,
-            background="#1f242c",
-            foreground="#f0f4ff",
-            relief=tk.SOLID,
-            borderwidth=1,
-            padx=6,
-            pady=4,
-        )
-        label.pack()
-        Tooltip._active = self
-
-    def _move(self, event=None) -> None:
-        if self.tipwindow is None or event is None:
-            return
-        x = event.x_root + 12
-        y = event.y_root + 18
-        self.tipwindow.wm_geometry(f"+{x}+{y}")
-
-    def _hide(self, _event=None) -> None:
-        if self._hide_job is not None:
-            try:
-                self.widget.after_cancel(self._hide_job)
-            except Exception:
-                pass
-            self._hide_job = None
-
-        def _hide_if_really_outside() -> None:
-            self._hide_job = None
-            if self.tipwindow is None:
-                return
-            x = self.widget.winfo_pointerx()
-            y = self.widget.winfo_pointery()
-            hovered = self.widget.winfo_containing(x, y)
-            if hovered is not None and (
-                hovered == self.widget or str(hovered).startswith(str(self.widget))
-            ):
-                return
-            self._hide_immediate()
-
-        self._hide_job = self.widget.after(60, _hide_if_really_outside)
-
-    def _hide_immediate(self) -> None:
-        if self._hide_job is not None:
-            try:
-                self.widget.after_cancel(self._hide_job)
-            except Exception:
-                pass
-            self._hide_job = None
-        if self.tipwindow is not None:
-            self.tipwindow.destroy()
-            self.tipwindow = None
-        if Tooltip._active is self:
-            Tooltip._active = None
 
 
 class SimpleMoozicBuilderUI(ctk.CTk):
