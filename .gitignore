@@ -32,6 +32,10 @@ Put your audio here/
 Put your audio here/_ogg/
 Put your .ogg audio here/
 Conversions/
+workshop.txt
+
+# Local test fixtures (large binary files — not committed to repo)
+tests/input_file_test/
 
 # Optional local binaries
 ffmpeg/
