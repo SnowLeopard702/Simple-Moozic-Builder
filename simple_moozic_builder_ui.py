@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 from __future__ import annotations
 
 import json
@@ -20,7 +20,9 @@ from tkinter import filedialog, messagebox, ttk
 try:
     import customtkinter as ctk
 except Exception as e:  # pragma: no cover
-    raise SystemExit("CustomTkinter is required. Install with: pip install customtkinter") from e
+    raise SystemExit(
+        "CustomTkinter is required. Install with: pip install customtkinter"
+    ) from e
 
 from PIL import Image, ImageTk
 
@@ -29,26 +31,29 @@ try:  # Optional spike dependency for preview playback.
 except Exception:
     miniaudio = None
 
-from simple_moozic_builder import (
-    _safe_song_stem,
-    AudioTrackEntry,
-    BuildTrackEvent,
-    audio_cache_root,
+from simple_moozic_builder.core.constants import AudioTrackEntry, BuildTrackEvent
+from simple_moozic_builder.core.sanitize import safe_song_stem as _safe_song_stem
+from simple_moozic_builder.core.paths import (
     app_root,
     bundled_resource_root,
     bootstrap_runtime_folders,
-    build_mixed_from_config,
-    convert_single_audio_file,
-    create_song_from_sources,
     default_assets_root,
     default_audio_root,
     default_cover_root,
     default_output_root,
-    locate_ffplay,
-    render_workshop_square_image,
-    refresh_song_catalog,
+)
+from simple_moozic_builder.audio.workspace import (
+    audio_cache_root,
     ensure_audio_workspace,
 )
+from simple_moozic_builder.audio.catalog import refresh_song_catalog
+from simple_moozic_builder.audio.convert import (
+    convert_single_audio_file,
+    create_song_from_sources,
+)
+from simple_moozic_builder.audio.ffmpeg import locate_ffplay
+from simple_moozic_builder.image.workshop import render_workshop_square_image
+from simple_moozic_builder.build.orchestrator import build_mixed_from_config
 
 
 STATE_SCHEMA_VERSION = 1
@@ -65,7 +70,9 @@ KEYCODE_S = 83
 KEYCODE_O = 79
 
 
-def _write_crash_log(exc_type, exc_value, exc_traceback, context: str = "Unhandled exception") -> Path:
+def _write_crash_log(
+    exc_type, exc_value, exc_traceback, context: str = "Unhandled exception"
+) -> Path:
     log_path = app_root() / CRASH_LOG_FILENAME
     lines = traceback.format_exception(exc_type, exc_value, exc_traceback)
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -157,8 +164,16 @@ class Tooltip:
             Tooltip._active._hide_immediate()
         if self.tipwindow or not self.text:
             return
-        x = (event.x_root + 12) if event is not None else (self.widget.winfo_rootx() + 16)
-        y = (event.y_root + 18) if event is not None else (self.widget.winfo_rooty() + self.widget.winfo_height() + 6)
+        x = (
+            (event.x_root + 12)
+            if event is not None
+            else (self.widget.winfo_rootx() + 16)
+        )
+        y = (
+            (event.y_root + 18)
+            if event is not None
+            else (self.widget.winfo_rooty() + self.widget.winfo_height() + 6)
+        )
         self.tipwindow = tw = tk.Toplevel(self.widget)
         tw.wm_overrideredirect(True)
         tw.wm_geometry(f"+{x}+{y}")
@@ -198,7 +213,9 @@ class Tooltip:
             x = self.widget.winfo_pointerx()
             y = self.widget.winfo_pointery()
             hovered = self.widget.winfo_containing(x, y)
-            if hovered is not None and (hovered == self.widget or str(hovered).startswith(str(self.widget))):
+            if hovered is not None and (
+                hovered == self.widget or str(hovered).startswith(str(self.widget))
+            ):
                 return
             self._hide_immediate()
 
@@ -245,10 +262,14 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         self.out_dir = default_output_root()
         self.workshop_dir_override: Path | None = None
         self.last_song_pick_dir = Path.home()
-        self.last_image_pick_dir = self.cover_root if self.cover_root.exists() else Path.home()
+        self.last_image_pick_dir = (
+            self.cover_root if self.cover_root.exists() else Path.home()
+        )
 
         self.default_poster_path = self.assets_root / "poster" / "poster.png"
-        self.poster_path: Path | None = self.default_poster_path if self.default_poster_path.exists() else None
+        self.poster_path: Path | None = (
+            self.default_poster_path if self.default_poster_path.exists() else None
+        )
         self.final_output_dir: Path | None = None
         self.track_rows: list[dict] = []
         self.track_settings: dict[str, dict] = {}
@@ -278,7 +299,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         self.name_var = tk.StringVar(value="My Pack")
         self.author_var = tk.StringVar(value="")
         self.poster_add_name_var = tk.BooleanVar(value=True)
-        self.poster_var = tk.StringVar(value="poster.png" if self.poster_path else "Select poster")
+        self.poster_var = tk.StringVar(
+            value="poster.png" if self.poster_path else "Select poster"
+        )
         self.audio_status_var = tk.StringVar(value=f"/{self.audio_dir_active.name}")
         self.filter_var = tk.StringVar(value="")
         self.status_var = tk.StringVar(value="Ready")
@@ -297,14 +320,24 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         self._build_layout()
         self._apply_window_icon(self)
         self._update_top_poster_preview(self.poster_path)
-        self.name_var.trace_add("write", lambda *_: self._update_top_poster_preview(self.poster_path))
+        self.name_var.trace_add(
+            "write", lambda *_: self._update_top_poster_preview(self.poster_path)
+        )
         self._bind_shortcuts()
         self._load_last_session_state()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
     def _load_ui_icon(self, filename: str) -> ctk.CTkImage | None:
-        exe_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None
-        meipass = Path(getattr(sys, "_MEIPASS", "")) if getattr(sys, "_MEIPASS", None) else None
+        exe_dir = (
+            Path(sys.executable).resolve().parent
+            if getattr(sys, "frozen", False)
+            else None
+        )
+        meipass = (
+            Path(getattr(sys, "_MEIPASS", ""))
+            if getattr(sys, "_MEIPASS", None)
+            else None
+        )
         module_dir = Path(__file__).resolve().parent
         roots = [
             app_root(),
@@ -353,19 +386,35 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         form_grid.grid_columnconfigure(2, minsize=96)
         form_grid.grid_columnconfigure(3, weight=1)
 
-        ctk.CTkLabel(form_grid, text="Mod ID", width=120, anchor="w").grid(row=0, column=0, sticky="w", pady=(0, 8))
-        ctk.CTkEntry(form_grid, textvariable=self.mod_id_var).grid(row=0, column=1, sticky="ew", pady=(0, 8))
-        ctk.CTkLabel(form_grid, text="Parent Mod", width=96, anchor="w").grid(row=0, column=2, sticky="w", padx=(16, 0), pady=(0, 8))
-        ctk.CTkEntry(form_grid, textvariable=self.parent_mod_var).grid(row=0, column=3, sticky="ew", pady=(0, 8))
+        ctk.CTkLabel(form_grid, text="Mod ID", width=120, anchor="w").grid(
+            row=0, column=0, sticky="w", pady=(0, 8)
+        )
+        ctk.CTkEntry(form_grid, textvariable=self.mod_id_var).grid(
+            row=0, column=1, sticky="ew", pady=(0, 8)
+        )
+        ctk.CTkLabel(form_grid, text="Parent Mod", width=96, anchor="w").grid(
+            row=0, column=2, sticky="w", padx=(16, 0), pady=(0, 8)
+        )
+        ctk.CTkEntry(form_grid, textvariable=self.parent_mod_var).grid(
+            row=0, column=3, sticky="ew", pady=(0, 8)
+        )
 
-        ctk.CTkLabel(form_grid, text="Name", width=120, anchor="w").grid(row=1, column=0, sticky="w", pady=(0, 8))
-        ctk.CTkEntry(form_grid, textvariable=self.name_var).grid(row=1, column=1, sticky="ew", pady=(0, 8))
-        ctk.CTkLabel(form_grid, text="Author", width=96, anchor="w").grid(row=1, column=2, sticky="w", padx=(16, 0), pady=(0, 8))
+        ctk.CTkLabel(form_grid, text="Name", width=120, anchor="w").grid(
+            row=1, column=0, sticky="w", pady=(0, 8)
+        )
+        ctk.CTkEntry(form_grid, textvariable=self.name_var).grid(
+            row=1, column=1, sticky="ew", pady=(0, 8)
+        )
+        ctk.CTkLabel(form_grid, text="Author", width=96, anchor="w").grid(
+            row=1, column=2, sticky="w", padx=(16, 0), pady=(0, 8)
+        )
         author_entry = ctk.CTkEntry(form_grid, textvariable=self.author_var)
         author_entry.grid(row=1, column=3, sticky="ew", pady=(0, 8))
         Tooltip(author_entry, "Comma-separated authors for mod.info")
 
-        ctk.CTkLabel(form_grid, text="Workshop Poster", width=120, anchor="w").grid(row=2, column=0, sticky="w")
+        ctk.CTkLabel(form_grid, text="Workshop Poster", width=120, anchor="w").grid(
+            row=2, column=0, sticky="w"
+        )
         poster_row = ctk.CTkFrame(form_grid, fg_color="transparent")
         poster_row.grid(row=2, column=1, rowspan=2, sticky="nsw")
         self.poster_top_preview = ctk.CTkButton(
@@ -381,7 +430,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         )
         self.poster_top_preview.pack(side="left", padx=(0, 8), pady=2)
         self.poster_top_preview.bind("<Button-3>", self.on_poster_preview_right_click)
-        ctk.CTkLabel(poster_row, textvariable=self.poster_var, anchor="w").pack(side="left")
+        ctk.CTkLabel(poster_row, textvariable=self.poster_var, anchor="w").pack(
+            side="left"
+        )
         self.poster_add_name_checkbox = ctk.CTkCheckBox(
             poster_row,
             text="",
@@ -392,7 +443,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         self.poster_add_name_checkbox.pack(side="left", padx=(8, 0))
         Tooltip(self.poster_add_name_checkbox, "Add Name to Poster (Workshop Only)")
 
-        ctk.CTkLabel(form_grid, text=".ogg Output:", width=96, anchor="w").grid(row=2, column=2, sticky="w", padx=(16, 0))
+        ctk.CTkLabel(form_grid, text=".ogg Output:", width=96, anchor="w").grid(
+            row=2, column=2, sticky="w", padx=(16, 0)
+        )
         self.audio_source_button = ctk.CTkButton(
             form_grid,
             text=self.audio_status_var.get(),
@@ -407,34 +460,50 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         controls_row = ctk.CTkFrame(controls, fg_color="transparent")
         controls_row.pack(fill="x", padx=8, pady=(6, 8))
 
-        btn_refresh = ctk.CTkButton(controls_row, text="\u21bb", width=40, command=self.manual_refresh_songs)
+        btn_refresh = ctk.CTkButton(
+            controls_row, text="\u21bb", width=40, command=self.manual_refresh_songs
+        )
         btn_refresh.pack(side="left", padx=(0, 6))
         Tooltip(btn_refresh, "Refresh Songs")
 
-        btn_convert = ctk.CTkButton(controls_row, text="\u21c4", width=40, command=self.convert_audio)
+        btn_convert = ctk.CTkButton(
+            controls_row, text="\u21c4", width=40, command=self.convert_audio
+        )
         btn_convert.pack(side="left", padx=(0, 6))
         Tooltip(btn_convert, "Convert Songs")
-        btn_save = ctk.CTkButton(controls_row, text="\U0001F4BE", width=40, command=self.menu_save)
+        btn_save = ctk.CTkButton(
+            controls_row, text="\U0001f4be", width=40, command=self.menu_save
+        )
         btn_save.pack(side="left", padx=(0, 6))
         Tooltip(btn_save, "Save Project")
-        btn_load = ctk.CTkButton(controls_row, text="\U0001F4C1", width=40, command=self.menu_load)
+        btn_load = ctk.CTkButton(
+            controls_row, text="\U0001f4c1", width=40, command=self.menu_load
+        )
         btn_load.pack(side="left", padx=(0, 6))
         Tooltip(btn_load, "Load Project")
 
-        btn_poster = ctk.CTkButton(controls_row, text="\u25a7", width=40, command=self.apply_poster_to_all)
+        btn_poster = ctk.CTkButton(
+            controls_row, text="\u25a7", width=40, command=self.apply_poster_to_all
+        )
         btn_poster.pack(side="left", padx=(0, 6))
         Tooltip(btn_poster, "Apply Poster To All")
 
-        btn_default = ctk.CTkButton(controls_row, text="\u25a3", width=40, command=self.apply_default_to_all)
+        btn_default = ctk.CTkButton(
+            controls_row, text="\u25a3", width=40, command=self.apply_default_to_all
+        )
         btn_default.pack(side="left", padx=(0, 6))
         Tooltip(btn_default, "Apply Mod Default to All (Random Textures)")
 
         cassette_switch_wrap = ctk.CTkFrame(controls_row, fg_color="transparent")
         cassette_switch_wrap.pack(side="left", padx=(20, 8))
         if self.cassette_switch_icon is not None:
-            ctk.CTkLabel(cassette_switch_wrap, text="", image=self.cassette_switch_icon).pack(side="left", padx=(0, 6))
+            ctk.CTkLabel(
+                cassette_switch_wrap, text="", image=self.cassette_switch_icon
+            ).pack(side="left", padx=(0, 6))
         else:
-            ctk.CTkLabel(cassette_switch_wrap, text="Cass").pack(side="left", padx=(0, 6))
+            ctk.CTkLabel(cassette_switch_wrap, text="Cass").pack(
+                side="left", padx=(0, 6)
+            )
         self.bulk_cassette_switch = ctk.CTkSwitch(
             cassette_switch_wrap,
             text="",
@@ -442,7 +511,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             switch_width=36,
             switch_height=18,
             variable=self.bulk_cassette_var,
-            command=lambda: self.bulk_set("cassette", bool(self.bulk_cassette_var.get())),
+            command=lambda: self.bulk_set(
+                "cassette", bool(self.bulk_cassette_var.get())
+            ),
         )
         self.bulk_cassette_switch.pack(side="left")
         Tooltip(self.bulk_cassette_switch, "Toggle All Cassettes")
@@ -450,7 +521,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         vinyl_switch_wrap = ctk.CTkFrame(controls_row, fg_color="transparent")
         vinyl_switch_wrap.pack(side="left", padx=(0, 22))
         if self.vinyl_switch_icon is not None:
-            ctk.CTkLabel(vinyl_switch_wrap, text="", image=self.vinyl_switch_icon).pack(side="left", padx=(0, 6))
+            ctk.CTkLabel(vinyl_switch_wrap, text="", image=self.vinyl_switch_icon).pack(
+                side="left", padx=(0, 6)
+            )
         else:
             ctk.CTkLabel(vinyl_switch_wrap, text="Vinyl").pack(side="left", padx=(0, 6))
         self.bulk_vinyl_switch = ctk.CTkSwitch(
@@ -474,7 +547,12 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         self.global_vinyl_mask_button.pack(side="left", padx=(0, 6))
         Tooltip(self.global_vinyl_mask_button, "Toggle Vinyl Mask")
 
-        btn_mix = ctk.CTkButton(controls_row, text="\u266b Mixtape", width=104, command=self.open_song_builder_popup)
+        btn_mix = ctk.CTkButton(
+            controls_row,
+            text="\u266b Mixtape",
+            width=104,
+            command=self.open_song_builder_popup,
+        )
         btn_mix.pack(side="left", padx=(0, 6))
         Tooltip(btn_mix, "Create Mix")
 
@@ -492,7 +570,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
 
         filter_row = ctk.CTkFrame(songs, fg_color="transparent")
         filter_row.pack(fill="x", padx=8, pady=(8, 0))
-        self.filter_entry = ctk.CTkEntry(filter_row, textvariable=self.filter_var, placeholder_text="Filter songs...")
+        self.filter_entry = ctk.CTkEntry(
+            filter_row, textvariable=self.filter_var, placeholder_text="Filter songs..."
+        )
         self.filter_entry.pack(fill="x", expand=True)
         self.filter_entry.bind("<KeyRelease>", self.on_filter_change)
 
@@ -500,7 +580,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         table_wrap.pack(fill="both", expand=True)
 
         cols = ("source", "preview", "status", "cassette", "vinyl", "bside", "cover")
-        self.tree = ttk.Treeview(table_wrap, columns=cols, show="headings", height=14, selectmode="extended")
+        self.tree = ttk.Treeview(
+            table_wrap, columns=cols, show="headings", height=14, selectmode="extended"
+        )
 
         style = ttk.Style()
         try:
@@ -515,7 +597,11 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             fieldbackground="#262b33",
             foreground="#e6ebf2",
         )
-        style.map("Treeview", background=[("selected", "#355d8c")], foreground=[("selected", "#f5f8ff")])
+        style.map(
+            "Treeview",
+            background=[("selected", "#355d8c")],
+            foreground=[("selected", "#f5f8ff")],
+        )
         style.configure(
             "Treeview.Heading",
             font=("Segoe UI", 10, "bold"),
@@ -524,7 +610,11 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             relief="flat",
             borderwidth=0,
         )
-        style.map("Treeview.Heading", background=[("active", "#3a4250")], foreground=[("active", "#c7ceda")])
+        style.map(
+            "Treeview.Heading",
+            background=[("active", "#3a4250")],
+            foreground=[("active", "#c7ceda")],
+        )
 
         for col, text, w in (
             ("source", "Song", 330),
@@ -535,7 +625,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             ("bside", "B-Side", 140),
             ("cover", "Item Image", 180),
         ):
-            self.tree.heading(col, text=text, command=lambda c=col: self.sort_by_column(c))
+            self.tree.heading(
+                col, text=text, command=lambda c=col: self.sort_by_column(c)
+            )
             self.tree.column(col, width=w, anchor="w")
 
         self.tree.tag_configure("odd", background="#2b3038", foreground="#e6ebf2")
@@ -559,20 +651,42 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         song_actions.configure(height=40)
         song_actions.pack_propagate(False)
         song_actions.pack(fill="x", padx=8, pady=(0, 4))
-        self.add_song_button = ctk.CTkButton(song_actions, text="+", width=34, height=34, command=self.add_song_files)
+        self.add_song_button = ctk.CTkButton(
+            song_actions, text="+", width=34, height=34, command=self.add_song_files
+        )
         self.add_song_button.pack(side="left")
         Tooltip(self.add_song_button, "Add Song(s)")
-        self.remove_song_button = ctk.CTkButton(song_actions, text="-", width=34, height=34, command=self.remove_selected_songs)
+        self.remove_song_button = ctk.CTkButton(
+            song_actions,
+            text="-",
+            width=34,
+            height=34,
+            command=self.remove_selected_songs,
+        )
         self.remove_song_button.pack(side="left", padx=(6, 0))
         Tooltip(self.remove_song_button, "Remove Song")
-        self.move_song_up_button = ctk.CTkButton(song_actions, text="\u2191", width=34, height=34, command=self.move_selected_songs_up)
+        self.move_song_up_button = ctk.CTkButton(
+            song_actions,
+            text="\u2191",
+            width=34,
+            height=34,
+            command=self.move_selected_songs_up,
+        )
         self.move_song_up_button.pack(side="left", padx=(6, 0))
         Tooltip(self.move_song_up_button, "Move Up")
-        self.move_song_down_button = ctk.CTkButton(song_actions, text="\u2193", width=34, height=34, command=self.move_selected_songs_down)
+        self.move_song_down_button = ctk.CTkButton(
+            song_actions,
+            text="\u2193",
+            width=34,
+            height=34,
+            command=self.move_selected_songs_down,
+        )
         self.move_song_down_button.pack(side="left", padx=(6, 0))
         Tooltip(self.move_song_down_button, "Move Down")
 
-        self.preview_title_label = ctk.CTkLabel(right, text="Build Preview", font=ctk.CTkFont(size=16, weight="bold"))
+        self.preview_title_label = ctk.CTkLabel(
+            right, text="Build Preview", font=ctk.CTkFont(size=16, weight="bold")
+        )
         self.preview_title_label.pack(anchor="w", padx=10, pady=(10, 4))
         self.progress_bar = ctk.CTkProgressBar(right, variable=self.build_progress_var)
         self.progress_bar.pack(fill="x", padx=10, pady=(0, 4))
@@ -580,23 +694,35 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         self.preview_scroll = ctk.CTkScrollableFrame(right)
         self.preview_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 8))
 
-        ctk.CTkLabel(right, textvariable=self.status_var, anchor="w").pack(fill="x", padx=10, pady=(0, 8))
+        ctk.CTkLabel(right, textvariable=self.status_var, anchor="w").pack(
+            fill="x", padx=10, pady=(0, 8)
+        )
         complete = ctk.CTkFrame(right)
         complete.pack(fill="x", padx=10, pady=(0, 10))
         ctk.CTkLabel(complete, text="Completion").pack(anchor="w", padx=8, pady=(8, 2))
         complete_buttons = ctk.CTkFrame(complete, fg_color="transparent")
         complete_buttons.pack(padx=8, pady=(4, 10), fill="x")
-        ctk.CTkButton(complete_buttons, text="Open Output Folder", command=self.open_output_folder).pack(fill="x", pady=(0, 6))
-        ctk.CTkButton(complete_buttons, text="Copy to Workshop", command=self.copy_to_workshop).pack(fill="x", pady=(0, 6))
-        ctk.CTkButton(complete_buttons, text="Clear", command=self.clear_preview).pack(fill="x")
+        ctk.CTkButton(
+            complete_buttons, text="Open Output Folder", command=self.open_output_folder
+        ).pack(fill="x", pady=(0, 6))
+        ctk.CTkButton(
+            complete_buttons, text="Copy to Workshop", command=self.copy_to_workshop
+        ).pack(fill="x", pady=(0, 6))
+        ctk.CTkButton(complete_buttons, text="Clear", command=self.clear_preview).pack(
+            fill="x"
+        )
 
     def _build_menu_bar(self) -> None:
         self.menu_bar = tk.Menu(self)
         self.file_menu = tk.Menu(self.menu_bar, tearoff=0)
         self.file_menu.add_command(label="New", command=self.clear_preview)
         self.file_menu.add_separator()
-        self.file_menu.add_command(label="Save", accelerator="Ctrl+S", command=self.menu_save)
-        self.file_menu.add_command(label="Load", accelerator="Ctrl+O", command=self.menu_load)
+        self.file_menu.add_command(
+            label="Save", accelerator="Ctrl+S", command=self.menu_save
+        )
+        self.file_menu.add_command(
+            label="Load", accelerator="Ctrl+O", command=self.menu_load
+        )
         self.file_menu.add_command(label="Save As", command=self.menu_save_as)
         self.recent_menu = tk.Menu(self.file_menu, tearoff=0)
         self.file_menu.add_cascade(label="Recent", menu=self.recent_menu)
@@ -604,7 +730,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         self.file_menu.add_command(label="Exit", command=self.on_close)
         self._refresh_recent_menu()
         self.menu_bar.add_cascade(label="File", menu=self.file_menu)
-        self.menu_bar.add_command(label="Create Mix", command=self.open_song_builder_popup)
+        self.menu_bar.add_command(
+            label="Create Mix", command=self.open_song_builder_popup
+        )
         self.configure(menu=self.menu_bar)
 
     def _bind_shortcuts(self) -> None:
@@ -676,8 +804,12 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             "last_song_pick_dir": str(self.last_song_pick_dir),
             "last_image_pick_dir": str(self.last_image_pick_dir),
             "output_dir": str(self.out_dir),
-            "workshop_dir": str(self.workshop_dir_override) if self.workshop_dir_override else None,
-            "global_vinyl_mask": (self.global_vinyl_mask_var.get() or "inside").strip().lower(),
+            "workshop_dir": str(self.workshop_dir_override)
+            if self.workshop_dir_override
+            else None,
+            "global_vinyl_mask": (self.global_vinyl_mask_var.get() or "inside")
+            .strip()
+            .lower(),
             "track_settings": self.track_settings,
             "song_order": [row["ogg"].name for row in self.track_rows],
             "excluded_oggs": sorted(self.excluded_oggs),
@@ -686,7 +818,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
 
     def _apply_snapshot(self, data: dict) -> None:
         self.mod_id_var.set(str(data.get("mod_id", "") or self.mod_id_var.get()))
-        self.parent_mod_var.set(str(data.get("parent_mod_id", "") or self.parent_mod_var.get()))
+        self.parent_mod_var.set(
+            str(data.get("parent_mod_id", "") or self.parent_mod_var.get())
+        )
         self.name_var.set(str(data.get("name", "") or self.name_var.get()))
         self.author_var.set(str(data.get("author", "") or ""))
 
@@ -743,7 +877,8 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         loaded_settings = data.get("track_settings") or {}
         if isinstance(loaded_settings, dict):
             self.track_settings = {
-                str(k): dict(v) if isinstance(v, dict) else {} for k, v in loaded_settings.items()
+                str(k): dict(v) if isinstance(v, dict) else {}
+                for k, v in loaded_settings.items()
             }
         excluded = data.get("excluded_oggs") or []
         if isinstance(excluded, list):
@@ -755,7 +890,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         song_order = data.get("song_order")
         if isinstance(song_order, list) and song_order:
             order_map = {name: idx for idx, name in enumerate(song_order)}
-            self.track_rows.sort(key=lambda row: order_map.get(row["ogg"].name, len(order_map)))
+            self.track_rows.sort(
+                key=lambda row: order_map.get(row["ogg"].name, len(order_map))
+            )
             self._redraw_tree()
 
     def _load_recent_projects(self) -> None:
@@ -775,7 +912,10 @@ class SimpleMoozicBuilderUI(ctk.CTk):
     def _save_recent_projects(self) -> None:
         path = self._recent_file()
         try:
-            path.write_text(json.dumps(self.recent_projects[:RECENT_LIMIT], indent=2), encoding="utf-8")
+            path.write_text(
+                json.dumps(self.recent_projects[:RECENT_LIMIT], indent=2),
+                encoding="utf-8",
+            )
         except Exception:
             pass
 
@@ -796,13 +936,17 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             return
         for i, path_str in enumerate(self.recent_projects[:RECENT_LIMIT], start=1):
             label = f"{i}. {path_str}"
-            self.recent_menu.add_command(label=label, command=lambda p=path_str: self._load_from_path(Path(p)))
+            self.recent_menu.add_command(
+                label=label, command=lambda p=path_str: self._load_from_path(Path(p))
+            )
 
     def _write_project_file(self, target: Path) -> bool:
         try:
             self.update_idletasks()
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(json.dumps(self._project_snapshot(), indent=2), encoding="utf-8")
+            target.write_text(
+                json.dumps(self._project_snapshot(), indent=2), encoding="utf-8"
+            )
             self.last_save_path = target
             self._push_recent_project(target)
             self.status_var.set(f"Saved project: {target}")
@@ -835,7 +979,10 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         selected = filedialog.asksaveasfilename(
             title="Save Moozic Builder Project",
             defaultextension=".smbproj.json",
-            filetypes=[("Moozic Builder Project", "*.smbproj.json"), ("JSON", "*.json")],
+            filetypes=[
+                ("Moozic Builder Project", "*.smbproj.json"),
+                ("JSON", "*.json"),
+            ],
             initialdir=str(self._pack_saves_root()),
             parent=self,
         )
@@ -846,7 +993,10 @@ class SimpleMoozicBuilderUI(ctk.CTk):
     def menu_load(self) -> None:
         selected = filedialog.askopenfilename(
             title="Load Moozic Builder Project",
-            filetypes=[("Moozic Builder Project", "*.smbproj.json"), ("JSON", "*.json")],
+            filetypes=[
+                ("Moozic Builder Project", "*.smbproj.json"),
+                ("JSON", "*.json"),
+            ],
             initialdir=str(self._pack_saves_root()),
             parent=self,
         )
@@ -866,7 +1016,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
     def _save_last_session_state(self) -> None:
         try:
             self.update_idletasks()
-            self._state_file().write_text(json.dumps(self._project_snapshot(), indent=2), encoding="utf-8")
+            self._state_file().write_text(
+                json.dumps(self._project_snapshot(), indent=2), encoding="utf-8"
+            )
         except Exception:
             pass
 
@@ -903,7 +1055,10 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         selected = list(self.tree.selection()) if hasattr(self, "tree") else []
         if len(selected) <= 1:
             if self.status_var.get().startswith("Selected:"):
-                if self.final_output_dir is not None and self.build_progress_var.get() >= 1.0:
+                if (
+                    self.final_output_dir is not None
+                    and self.build_progress_var.get() >= 1.0
+                ):
                     self.status_var.set(f"Build complete: {self.final_output_dir}")
                 else:
                     self.status_var.set("Ready")
@@ -950,7 +1105,15 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         src = source_file.resolve()
         if not src.exists() or not src.is_file():
             return None
-        if src.suffix.lower() not in {".ogg", ".mp3", ".wav", ".flac", ".m4a", ".aac", ".wma"}:
+        if src.suffix.lower() not in {
+            ".ogg",
+            ".mp3",
+            ".wav",
+            ".flac",
+            ".m4a",
+            ".aac",
+            ".wma",
+        }:
             return None
 
         cache_root = audio_cache_root(self.audio_dir_active.resolve())
@@ -963,7 +1126,14 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         return key
 
     def _move_song_to_bottom(self, song_name: str) -> None:
-        idx = next((i for i, row in enumerate(self.track_rows) if row["ogg"].name == song_name), None)
+        idx = next(
+            (
+                i
+                for i, row in enumerate(self.track_rows)
+                if row["ogg"].name == song_name
+            ),
+            None,
+        )
         if idx is None:
             return
         row = self.track_rows.pop(idx)
@@ -1039,7 +1209,7 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                 subprocess.Popen(["explorer.exe", "/select,", target_str])
             elif sys.platform.startswith("darwin"):
                 subprocess.Popen(["open", "-R", target_str])
-            else: # Linux / Unix
+            else:  # Linux / Unix
                 subprocess.Popen(["xdg-open", str(target_file.parent)])
         except Exception:
             target = target_file.parent
@@ -1075,7 +1245,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             if not row:
                 continue
             try:
-                entry = convert_single_audio_file(row["source"], self.audio_dir_active, force=True)
+                entry = convert_single_audio_file(
+                    row["source"], self.audio_dir_active, force=True
+                )
                 row["status"] = entry.status
                 row["detail"] = entry.detail
                 converted += 1
@@ -1097,7 +1269,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         for key in selected:
             self.excluded_oggs.add(key)
             self.track_settings.pop(key, None)
-        self.track_rows = [r for r in self.track_rows if r["ogg"].name not in self.excluded_oggs]
+        self.track_rows = [
+            r for r in self.track_rows if r["ogg"].name not in self.excluded_oggs
+        ]
         self._redraw_tree()
         self.status_var.set(f"Removed {len(selected)} song(s) from list")
 
@@ -1141,9 +1315,13 @@ class SimpleMoozicBuilderUI(ctk.CTk):
 
         row_name = ctk.CTkFrame(frame, fg_color="transparent")
         row_name.pack(fill="x", padx=8, pady=(8, 10))
-        ctk.CTkLabel(row_name, text="Song Name", width=120, anchor="w").pack(side="left")
+        ctk.CTkLabel(row_name, text="Song Name", width=120, anchor="w").pack(
+            side="left"
+        )
         song_name_var = tk.StringVar(value="New Song")
-        ctk.CTkEntry(row_name, textvariable=song_name_var).pack(side="left", fill="x", expand=True, padx=(6, 0))
+        ctk.CTkEntry(row_name, textvariable=song_name_var).pack(
+            side="left", fill="x", expand=True, padx=(6, 0)
+        )
 
         files_label = ctk.CTkLabel(frame, text="Source Files")
         files_label.pack(anchor="w", padx=8)
@@ -1151,7 +1329,13 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         table_wrap = ctk.CTkFrame(frame, fg_color="transparent")
         table_wrap.pack(fill="both", expand=True, padx=8, pady=(4, 10))
 
-        files_tree = ttk.Treeview(table_wrap, columns=("source", "preview"), show="headings", height=10, selectmode="extended")
+        files_tree = ttk.Treeview(
+            table_wrap,
+            columns=("source", "preview"),
+            show="headings",
+            height=10,
+            selectmode="extended",
+        )
         files_tree.heading("source", text="Song")
         files_tree.column("source", width=600, anchor="w")
         files_tree.heading("preview", text="")
@@ -1171,7 +1355,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             for iid in files_tree.get_children():
                 files_tree.delete(iid)
             for idx, fp in enumerate(song_files, start=1):
-                files_tree.insert("", "end", iid=str(idx), values=(fp.name, "\U0001F50A"))
+                files_tree.insert(
+                    "", "end", iid=str(idx), values=(fp.name, "\U0001f50a")
+                )
 
         controls = ctk.CTkFrame(frame, fg_color="transparent")
         controls.configure(height=40)
@@ -1214,12 +1400,18 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                 for idx in selected_idx:
                     if idx <= 0:
                         continue
-                    song_files[idx - 1], song_files[idx] = song_files[idx], song_files[idx - 1]
+                    song_files[idx - 1], song_files[idx] = (
+                        song_files[idx],
+                        song_files[idx - 1],
+                    )
             else:
                 for idx in reversed(selected_idx):
                     if idx >= len(song_files) - 1:
                         continue
-                    song_files[idx + 1], song_files[idx] = song_files[idx], song_files[idx + 1]
+                    song_files[idx + 1], song_files[idx] = (
+                        song_files[idx],
+                        song_files[idx + 1],
+                    )
             redraw_files()
             remap = []
             for idx in selected_idx:
@@ -1256,11 +1448,15 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         def save_mix_to(target: Path) -> bool:
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(json.dumps(mix_snapshot(), indent=2), encoding="utf-8")
+                target.write_text(
+                    json.dumps(mix_snapshot(), indent=2), encoding="utf-8"
+                )
                 mix_last_save_path["path"] = target
                 return True
             except Exception as e:
-                messagebox.showerror("Mix Builder", f"Failed to save mix:\n{e}", parent=popup)
+                messagebox.showerror(
+                    "Mix Builder", f"Failed to save mix:\n{e}", parent=popup
+                )
                 return False
 
         def save_mix_as() -> None:
@@ -1297,14 +1493,18 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except Exception as e:
-                messagebox.showerror("Mix Builder", f"Failed to load mix:\n{e}", parent=popup)
+                messagebox.showerror(
+                    "Mix Builder", f"Failed to load mix:\n{e}", parent=popup
+                )
                 return
             if apply_mix_snapshot(data):
                 mix_last_save_path["path"] = path
 
         def save_last_mix_state() -> None:
             try:
-                self._mix_state_file().write_text(json.dumps(mix_snapshot(), indent=2), encoding="utf-8")
+                self._mix_state_file().write_text(
+                    json.dumps(mix_snapshot(), indent=2), encoding="utf-8"
+                )
             except Exception:
                 pass
 
@@ -1339,25 +1539,47 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         popup.bind("<Control-o>", _popup_ctrl_o, add="+")
         popup.bind("<Control-O>", _popup_ctrl_o, add="+")
 
-        add_btn = ctk.CTkButton(controls, text="+", width=34, height=34, command=add_source_files)
+        add_btn = ctk.CTkButton(
+            controls, text="+", width=34, height=34, command=add_source_files
+        )
         add_btn.pack(side="left")
         Tooltip(add_btn, "Add Song(s)")
-        remove_btn = ctk.CTkButton(controls, text="-", width=34, height=34, command=remove_selected_files)
+        remove_btn = ctk.CTkButton(
+            controls, text="-", width=34, height=34, command=remove_selected_files
+        )
         remove_btn.pack(side="left", padx=(6, 0))
         Tooltip(remove_btn, "Remove Song")
-        up_btn = ctk.CTkButton(controls, text="\u2191", width=34, height=34, command=lambda: move_selected_files(-1))
+        up_btn = ctk.CTkButton(
+            controls,
+            text="\u2191",
+            width=34,
+            height=34,
+            command=lambda: move_selected_files(-1),
+        )
         up_btn.pack(side="left", padx=(6, 0))
         Tooltip(up_btn, "Move Up")
-        down_btn = ctk.CTkButton(controls, text="\u2193", width=34, height=34, command=lambda: move_selected_files(1))
+        down_btn = ctk.CTkButton(
+            controls,
+            text="\u2193",
+            width=34,
+            height=34,
+            command=lambda: move_selected_files(1),
+        )
         down_btn.pack(side="left", padx=(6, 0))
         Tooltip(down_btn, "Move Down")
-        save_mix_btn = ctk.CTkButton(controls, text="\U0001F4BE", width=34, height=34, command=save_mix)
+        save_mix_btn = ctk.CTkButton(
+            controls, text="\U0001f4be", width=34, height=34, command=save_mix
+        )
         save_mix_btn.pack(side="left", padx=(6, 0))
         Tooltip(save_mix_btn, "Save Mix")
-        load_mix_btn = ctk.CTkButton(controls, text="\U0001F4C1", width=34, height=34, command=load_mix_file)
+        load_mix_btn = ctk.CTkButton(
+            controls, text="\U0001f4c1", width=34, height=34, command=load_mix_file
+        )
         load_mix_btn.pack(side="left", padx=(6, 0))
         Tooltip(load_mix_btn, "Load Mix")
-        clear_btn = ctk.CTkButton(controls, text="Clear", width=68, height=34, command=clear_files)
+        clear_btn = ctk.CTkButton(
+            controls, text="Clear", width=68, height=34, command=clear_files
+        )
         clear_btn.pack(side="left", padx=(6, 0))
         Tooltip(clear_btn, "Clear List")
         action_slot = ctk.CTkFrame(controls, fg_color="transparent")
@@ -1365,7 +1587,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
 
         build_msg_var = tk.StringVar(value="")
         progress_wrap = ctk.CTkFrame(frame, fg_color="transparent")
-        progress_label = ctk.CTkLabel(progress_wrap, textvariable=build_msg_var, anchor="w")
+        progress_label = ctk.CTkLabel(
+            progress_wrap, textvariable=build_msg_var, anchor="w"
+        )
         progress_label.pack(fill="x")
         progress = ctk.CTkProgressBar(progress_wrap, mode="determinate")
         progress.pack(fill="x", pady=(2, 0))
@@ -1418,7 +1642,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             col_id = files_tree.identify_column(event.x)
             if region == "cell" and row_id and col_id == "#2":
                 files_tree.configure(cursor="hand2")
-                self._show_hover_tip(event.x_root, event.y_root, "Click and Hold to play")
+                self._show_hover_tip(
+                    event.x_root, event.y_root, "Click and Hold to play"
+                )
             else:
                 files_tree.configure(cursor="")
                 self._hide_hover_tip()
@@ -1435,7 +1661,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
 
         files_tree.bind("<Button-1>", on_popup_tree_click)
         files_tree.bind("<ButtonRelease-1>", on_popup_tree_release)
-        files_tree.bind("<Delete>", lambda _e=None: (remove_selected_files(), "break")[1])
+        files_tree.bind(
+            "<Delete>", lambda _e=None: (remove_selected_files(), "break")[1]
+        )
         files_tree.bind("<Control-KeyPress>", on_popup_tree_ctrl_key, add="+")
         files_tree.bind("<Motion>", on_popup_tree_motion)
         files_tree.bind("<Leave>", on_popup_tree_leave)
@@ -1468,10 +1696,14 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         def on_ok() -> None:
             name = song_name_var.get().strip()
             if not name:
-                messagebox.showerror("Mix Builder", "Song Name is required.", parent=popup)
+                messagebox.showerror(
+                    "Mix Builder", "Song Name is required.", parent=popup
+                )
                 return
             if not song_files:
-                messagebox.showerror("Mix Builder", "Add at least one source file.", parent=popup)
+                messagebox.showerror(
+                    "Mix Builder", "Add at least one source file.", parent=popup
+                )
                 return
             if build_in_progress["value"]:
                 return
@@ -1536,6 +1768,7 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                         self.audio_dir_active,
                         overwrite_existing=overwrite_existing,
                     )
+
                     def done_ok():
                         stop_pulse()
                         progress.set(1.0)
@@ -1547,6 +1780,7 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                         stop_popup_preview()
                         save_last_mix_state()
                         popup.destroy()
+
                     self.after(0, done_ok)
                 except BaseException as e:
                     exc_type, exc_value, exc_traceback = sys.exc_info()
@@ -1557,6 +1791,7 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                         exc_traceback,
                         context="Create Mix worker exception",
                     )
+
                     def done_err():
                         stop_pulse()
                         progress.set(0.0)
@@ -1573,13 +1808,18 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                             f"{err_detail}\n\nCrash log: {log_path}",
                             parent=popup,
                         )
+
                     self.after(0, done_err)
 
             threading.Thread(target=worker, daemon=True).start()
 
-        btn_cancel = ctk.CTkButton(action_slot, text="Cancel", width=94, height=34, command=on_cancel)
+        btn_cancel = ctk.CTkButton(
+            action_slot, text="Cancel", width=94, height=34, command=on_cancel
+        )
         btn_cancel.pack(side="right")
-        btn_ok = ctk.CTkButton(action_slot, text="Create", width=94, height=34, command=on_ok)
+        btn_ok = ctk.CTkButton(
+            action_slot, text="Create", width=94, height=34, command=on_ok
+        )
         btn_ok.pack(side="right", padx=(0, 8))
         load_last_mix_state()
 
@@ -1592,8 +1832,12 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         return target
 
     def pick_audio_source(self) -> None:
-        initial = self.audio_dir_active if self.audio_dir_active.exists() else Path.home()
-        selected = filedialog.askdirectory(title="Select .ogg output folder", initialdir=str(initial), parent=self)
+        initial = (
+            self.audio_dir_active if self.audio_dir_active.exists() else Path.home()
+        )
+        selected = filedialog.askdirectory(
+            title="Select .ogg output folder", initialdir=str(initial), parent=self
+        )
         if selected:
             self.audio_dir_override = Path(selected)
             self.audio_dir_active = self.audio_dir_override
@@ -1644,7 +1888,11 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             self.poster_thumb_top = None
             return
         try:
-            mod_name = self.name_var.get().strip() or self.mod_id_var.get().strip() or "Untitled"
+            mod_name = (
+                self.name_var.get().strip()
+                or self.mod_id_var.get().strip()
+                or "Untitled"
+            )
             im = render_workshop_square_image(
                 source=poster,
                 out_size=128,
@@ -1678,7 +1926,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                 continue
             ogg = src if src.suffix.lower() == ".ogg" else (cache_root / key)
             status, detail = self._song_status_for_paths(src, ogg)
-            row_map[key] = AudioTrackEntry(source=src, ogg=ogg, status=status, detail=detail)
+            row_map[key] = AudioTrackEntry(
+                source=src, ogg=ogg, status=status, detail=detail
+            )
         merged_rows = list(row_map.values())
         if prev_order_map:
             merged_rows.sort(
@@ -1774,7 +2024,10 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                 continue
             seen_iids.add(key)
             cfg = self.track_settings.get(key, {})
-            song_label = str(cfg.get("display_name") or (row["ogg"].name if row["ogg"].exists() else row["source"].name))
+            song_label = str(
+                cfg.get("display_name")
+                or (row["ogg"].name if row["ogg"].exists() else row["source"].name)
+            )
             cover = cfg.get("cover")
             if cover:
                 cover_path = Path(cover)
@@ -1797,7 +2050,7 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                 values=(
                     row["ogg"].name if row["ogg"].exists() else row["source"].name,
                     # source column is editable display label, not source-file rename
-                    "\U0001F50A",
+                    "\U0001f50a",
                     row["status"],
                     "\u2713" if cfg.get("cassette") else "",
                     "\u2713" if cfg.get("vinyl") else "",
@@ -1832,7 +2085,13 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         if not row_id:
             return None
 
-        actions = {"#2": "preview", "#4": "cassette", "#5": "vinyl", "#6": "bside", "#7": "cover"}
+        actions = {
+            "#2": "preview",
+            "#4": "cassette",
+            "#5": "vinyl",
+            "#6": "bside",
+            "#7": "cover",
+        }
         action = actions.get(col_id)
         if not action:
             return None
@@ -1864,13 +2123,18 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                 selected = filedialog.askopenfilename(
                     title="Select B-Side audio",
                     initialdir=str(self._audio_file_dialog_initial_dir()),
-                    filetypes=[("Audio", "*.ogg *.mp3 *.wav *.flac *.m4a *.aac *.wma"), ("All files", "*.*")],
+                    filetypes=[
+                        ("Audio", "*.ogg *.mp3 *.wav *.flac *.m4a *.aac *.wma"),
+                        ("All files", "*.*"),
+                    ],
                     parent=self,
                 )
                 if selected:
                     self.last_song_pick_dir = Path(selected).resolve().parent
                     for key in row_keys:
-                        self.track_settings.setdefault(key, {})["b_side"] = str(Path(selected))
+                        self.track_settings.setdefault(key, {})["b_side"] = str(
+                            Path(selected)
+                        )
                     self._redraw_tree()
                     self._update_selection_status_hint()
 
@@ -1890,7 +2154,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                 if selected:
                     self.last_image_pick_dir = Path(selected).resolve().parent
                     for key in row_keys:
-                        self.track_settings.setdefault(key, {})["cover"] = str(Path(selected))
+                        self.track_settings.setdefault(key, {})["cover"] = str(
+                            Path(selected)
+                        )
                     self._redraw_tree()
                     self._update_selection_status_hint()
 
@@ -1934,7 +2200,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             except Exception:
                 pass
             self.inline_editor = None
-        current_row = next((r for r in self.track_rows if r["ogg"].name == row_id), None)
+        current_row = next(
+            (r for r in self.track_rows if r["ogg"].name == row_id), None
+        )
         if not current_row:
             return
         cfg = self.track_settings.get(row_id, {})
@@ -2020,7 +2288,14 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             return None
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         return subprocess.Popen(
-            [self.preview_ffplay, "-nodisp", "-autoexit", "-loglevel", "quiet", str(audio_path)],
+            [
+                self.preview_ffplay,
+                "-nodisp",
+                "-autoexit",
+                "-loglevel",
+                "quiet",
+                str(audio_path),
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=flags,
@@ -2204,9 +2479,14 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         if not selected:
             return "break"
         menu = tk.Menu(self, tearoff=0)
-        menu.add_command(label="Rename", command=lambda: self.begin_inline_song_rename(selected[0]))
+        menu.add_command(
+            label="Rename", command=lambda: self.begin_inline_song_rename(selected[0])
+        )
         menu.add_separator()
-        menu.add_command(label="Open File Location", command=lambda: self.open_selected_file_location(row_id))
+        menu.add_command(
+            label="Open File Location",
+            command=lambda: self.open_selected_file_location(row_id),
+        )
         menu.add_command(label="Convert", command=self.convert_selected_songs)
         menu.add_command(label="Clear Poster", command=self.clear_selected_posters)
         menu.add_command(label="Clear B-Side", command=self.clear_selected_b_sides)
@@ -2278,14 +2558,22 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         for name in self.track_settings:
             self.track_settings[name][key] = value
             if key == "vinyl" and not value:
-                self.track_settings[name]["vinyl_art_placement"] = self.global_vinyl_mask_var.get()
+                self.track_settings[name]["vinyl_art_placement"] = (
+                    self.global_vinyl_mask_var.get()
+                )
         self._redraw_tree()
 
     def _refresh_bulk_switches(self) -> None:
         if not self.track_settings:
             return
-        self.bulk_cassette_var.set(all(bool(cfg.get("cassette", False)) for cfg in self.track_settings.values()))
-        self.bulk_vinyl_var.set(all(bool(cfg.get("vinyl", False)) for cfg in self.track_settings.values()))
+        self.bulk_cassette_var.set(
+            all(
+                bool(cfg.get("cassette", False)) for cfg in self.track_settings.values()
+            )
+        )
+        self.bulk_vinyl_var.set(
+            all(bool(cfg.get("vinyl", False)) for cfg in self.track_settings.values())
+        )
 
     def apply_poster_to_all(self) -> None:
         if self.poster_path is None:
@@ -2343,7 +2631,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
                 if src_key in seen_sources:
                     continue
                 seen_sources.add(src_key)
-                entry = convert_single_audio_file(src, self.audio_dir_active, force=False)
+                entry = convert_single_audio_file(
+                    src, self.audio_dir_active, force=False
+                )
                 _on_progress(entry)
         except SystemExit as e:
             messagebox.showerror("Audio Conversion Error", str(e))
@@ -2365,7 +2655,10 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         errors: list[str] = []
         if not self.mod_id_var.get().strip():
             errors.append("Mod ID is required.")
-        any_selected = any(cfg.get("cassette") or cfg.get("vinyl") for cfg in self.track_settings.values())
+        any_selected = any(
+            cfg.get("cassette") or cfg.get("vinyl")
+            for cfg in self.track_settings.values()
+        )
         if not any_selected:
             errors.append("No songs selected for cassette or vinyl.")
         for cfg in self.track_settings.values():
@@ -2392,7 +2685,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         parent_mod_id = self.parent_mod_var.get().strip()
         name = self.name_var.get().strip() or mod_id
         author = self.author_var.get().strip()
-        workshop_cover = self.poster_path or (self.assets_root / "poster" / "poster.png")
+        workshop_cover = self.poster_path or (
+            self.assets_root / "poster" / "poster.png"
+        )
         global_mask = (self.global_vinyl_mask_var.get() or "inside").strip().lower()
 
         track_modes: dict[str, dict] = {}
@@ -2438,9 +2733,13 @@ class SimpleMoozicBuilderUI(ctk.CTk):
 
         if mode_l == "vinyl":
             vinyl_dir = tex / "Vinyl"
-            candidates = sorted([p for p in vinyl_dir.glob("TCVinylrecord*.png") if p.is_file()])
+            candidates = sorted(
+                [p for p in vinyl_dir.glob("TCVinylrecord*.png") if p.is_file()]
+            )
             if not candidates:
-                candidates = sorted([p for p in vinyl_dir.glob("TMVinylrecord*.png") if p.is_file()])
+                candidates = sorted(
+                    [p for p in vinyl_dir.glob("TMVinylrecord*.png") if p.is_file()]
+                )
         elif mode_l == "cassette":
             cas_dir = tex / "Cassette"
             candidates = sorted(
@@ -2490,7 +2789,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         elif raw_title.lower().startswith("[vinyl] "):
             mode = "vinyl"
 
-        thumb = event.thumbnail if event.thumbnail and event.thumbnail.exists() else None
+        thumb = (
+            event.thumbnail if event.thumbnail and event.thumbnail.exists() else None
+        )
         if thumb is None and mode:
             thumb = self._pick_default_preview_asset(mode, raw_title)
 
@@ -2511,7 +2812,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         if title.lower().startswith("[vinyl] "):
             title = title[len("[vinyl] ") :]
 
-        ctk.CTkLabel(tile, text=title, anchor="w").pack(side="left", fill="x", expand=True, padx=4)
+        ctk.CTkLabel(tile, text=title, anchor="w").pack(
+            side="left", fill="x", expand=True, padx=4
+        )
 
         self.update_idletasks()
 
@@ -2536,7 +2839,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         self.status_var.set("Building (please wait)...")
 
         try:
-            out = build_mixed_from_config(self._build_config(), on_track=self._add_preview_tile)
+            out = build_mixed_from_config(
+                self._build_config(), on_track=self._add_preview_tile
+            )
         except SystemExit as e:
             self.progress_bar.stop()
             self.progress_bar.configure(mode="determinate")
@@ -2555,7 +2860,9 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         self.final_output_dir = out
         self.build_progress_var.set(1.0)
         cassette_count, vinyl_count = self._compute_generation_counts()
-        self.completion_var.set(f"Cassettes \U0001F4FC - {cassette_count}    Vinyls \U0001F4BF - {vinyl_count}")
+        self.completion_var.set(
+            f"Cassettes \U0001f4fc - {cassette_count}    Vinyls \U0001f4bf - {vinyl_count}"
+        )
         self.status_var.set(f"Build complete: {out}")
 
     def clear_preview(self) -> None:
@@ -2579,20 +2886,24 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         self.poster_path = self.default_poster_path
         if not self.poster_path.exists():
             self.poster_path = None
-        self.poster_var.set(self.poster_path.name if self.poster_path else "Select poster")
+        self.poster_var.set(
+            self.poster_path.name if self.poster_path else "Select poster"
+        )
         self._update_top_poster_preview(self.poster_path)
         self.global_vinyl_mask_var.set("inside")
         self._refresh_global_vinyl_mask_button()
         self.audio_dir_override = None
         self.audio_dir_active = default_audio_root()
         self.last_song_pick_dir = Path.home()
-        self.last_image_pick_dir = self.cover_root if self.cover_root.exists() else Path.home()
+        self.last_image_pick_dir = (
+            self.cover_root if self.cover_root.exists() else Path.home()
+        )
         self.audio_status_var.set(f"/{self.audio_dir_active.name}")
         self._refresh_audio_source_button_text()
         self.track_settings.clear()
         self.excluded_oggs.clear()
         self.filter_var.set("")
-        self.completion_var.set("Cassettes \U0001F4FC - 0    Vinyls \U0001F4BF - 0")
+        self.completion_var.set("Cassettes \U0001f4fc - 0    Vinyls \U0001f4bf - 0")
         self.refresh_songs()
 
         state_path = self._state_file()
@@ -2614,10 +2925,12 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             subprocess.Popen(["xdg-open", str(target)])
 
     def _detect_default_workshop_dir(self) -> Path | None:
-        xdg_data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+        xdg_data = Path(
+            os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
+        )
         candidates = [
             Path.home() / "Zomboid" / "Workshop",
-            xdg_data / "Zomboid" / "Workshop"
+            xdg_data / "Zomboid" / "Workshop",
         ]
         for c in candidates:
             if c.exists() and c.is_dir():
@@ -2640,7 +2953,11 @@ class SimpleMoozicBuilderUI(ctk.CTk):
         )
         if not choose:
             return None
-        initial_base = detected.parent if (detected is not None and detected.parent.exists()) else Path.home()
+        initial_base = (
+            detected.parent
+            if (detected is not None and detected.parent.exists())
+            else Path.home()
+        )
         selected = filedialog.askdirectory(
             title="Select Zomboid Workshop Folder",
             initialdir=str(initial_base),
@@ -2655,7 +2972,11 @@ class SimpleMoozicBuilderUI(ctk.CTk):
     def copy_to_workshop(self) -> None:
         source = self.final_output_dir
         if source is None or not source.exists():
-            messagebox.showwarning("Copy to Workshop", "Build a pack first so there is output to copy.", parent=self)
+            messagebox.showwarning(
+                "Copy to Workshop",
+                "Build a pack first so there is output to copy.",
+                parent=self,
+            )
             return
 
         workshop_dir = self._resolve_workshop_dir()
@@ -2677,7 +2998,11 @@ class SimpleMoozicBuilderUI(ctk.CTk):
             try:
                 shutil.rmtree(target)
             except Exception as e:
-                messagebox.showerror("Copy to Workshop", f"Failed removing existing folder:\n{e}", parent=self)
+                messagebox.showerror(
+                    "Copy to Workshop",
+                    f"Failed removing existing folder:\n{e}",
+                    parent=self,
+                )
                 return
 
         try:
@@ -2705,6 +3030,7 @@ if __name__ == "__main__":
 
     sys.excepthook = _global_excepthook
     if hasattr(threading, "excepthook"):
+
         def _thread_excepthook(args):
             _write_crash_log(
                 args.exc_type,
@@ -2712,10 +3038,8 @@ if __name__ == "__main__":
                 args.exc_traceback,
                 context=f"Thread exception: {args.thread.name}",
             )
+
         threading.excepthook = _thread_excepthook
 
     app = SimpleMoozicBuilderUI()
     app.mainloop()
-
-
-
