@@ -260,13 +260,13 @@ Update this section after completing each story.
 
 | Story | Status | Commit | app.py lines after | New file | Tests added |
 |---|---|---|---|---|---|
-| US-001 | pending | — | — | audio_preview_mixin.py | test_audio_preview_mixin.py |
-| US-002 | pending | — | — | workshop_mixin.py | test_workshop_mixin.py |
-| US-003 | pending | — | — | session_mixin.py | test_session_mixin.py |
-| US-004 | pending | — | — | tree_events_mixin.py | test_tree_events_mixin.py |
-| US-005 | pending | — | — | build_mixin.py | test_build_mixin.py |
-| US-006 | pending | — | — | mix_builder.py | test_mix_builder.py |
-| US-007 | pending | — | — | (cleanup only) | test_ui_composition.py |
+| US-001 | done | `c86ed2b` | 2395 | audio_preview_mixin.py | test_audio_preview_mixin.py |
+| US-002 | done | `c86ed2b` | 2395 | workshop_mixin.py | test_workshop_mixin.py |
+| US-003 | done | `c86ed2b` | 2395 | session_mixin.py | test_session_mixin.py |
+| US-004 | done | `e836167` | 2046 | tree_events_mixin.py | test_tree_events_mixin.py |
+| US-005 | done | `0c50167` | 1773 | build_mixin.py | test_build_mixin.py |
+| US-006 | done | `fc3703b` | 1229 | mix_builder.py | test_mix_builder.py |
+| US-007 | done | TBD | 486 | layout_mixin.py, song_table_mixin.py | test_ui_composition.py |
 
 ---
 

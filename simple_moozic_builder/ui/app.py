@@ -9,16 +9,11 @@ Public API:
 
 from __future__ import annotations
 
-import json
 import os
-import random
-import shutil
-import subprocess
 import sys
-import threading
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
 
 try:
     import customtkinter as ctk
@@ -34,8 +29,6 @@ try:  # Optional spike dependency for preview playback.
 except Exception:
     miniaudio = None
 
-from ..core.constants import AudioTrackEntry, BuildTrackEvent
-from ..core.sanitize import safe_song_stem as _safe_song_stem
 from ..core.paths import (
     app_root,
     bundled_resource_root,
@@ -45,20 +38,16 @@ from ..core.paths import (
     default_cover_root,
     default_output_root,
 )
-from ..audio.workspace import audio_cache_root, ensure_audio_workspace
-from ..audio.catalog import refresh_song_catalog
-from ..audio.convert import convert_single_audio_file, create_song_from_sources
 from ..audio.ffmpeg import locate_ffplay
 from ..image.workshop import render_workshop_square_image
-from ..build.orchestrator import build_mixed_from_config
-from .crash_log import _write_crash_log, _enable_fatal_fault_log
-from .tooltip import Tooltip
-from .audio_preview import _MiniAudioPreviewHandle
+from .crash_log import _write_crash_log
 from .audio_preview_mixin import AudioPreviewMixin
 from .workshop_mixin import WorkshopOutputMixin
 from .session_mixin import SessionPersistenceMixin
 from .tree_events_mixin import TreeEventsMixin
 from .build_mixin import BuildPipelineMixin
+from .layout_mixin import LayoutMixin
+from .song_table_mixin import SongTableMixin
 from .mix_builder import MixBuilderPopup
 
 
@@ -81,6 +70,8 @@ class SimpleMoozicBuilderUI(
     SessionPersistenceMixin,
     TreeEventsMixin,
     BuildPipelineMixin,
+    LayoutMixin,
+    SongTableMixin,
     ctk.CTk,
 ):
     def __init__(self) -> None:
@@ -210,378 +201,6 @@ class SimpleMoozicBuilderUI(
         except Exception:
             return None
 
-    def _build_layout(self) -> None:
-        self._build_menu_bar()
-
-        root = ctk.CTkFrame(self)
-        root.pack(fill="both", expand=True, padx=12, pady=12)
-
-        left = ctk.CTkFrame(root)
-        left.pack(side="left", fill="both", expand=True, padx=(0, 8))
-
-        right = ctk.CTkFrame(root, width=500)
-        right.pack(side="right", fill="both", padx=(8, 0))
-        right.pack_propagate(False)
-
-        form = ctk.CTkFrame(left)
-        form.pack(fill="x", padx=8, pady=12)
-
-        form_grid = ctk.CTkFrame(form, fg_color="transparent")
-        form_grid.pack(fill="x", padx=10, pady=6)
-        form_grid.grid_columnconfigure(0, minsize=120)
-        form_grid.grid_columnconfigure(1, weight=1)
-        form_grid.grid_columnconfigure(2, minsize=96)
-        form_grid.grid_columnconfigure(3, weight=1)
-
-        ctk.CTkLabel(form_grid, text="Mod ID", width=120, anchor="w").grid(
-            row=0, column=0, sticky="w", pady=(0, 8)
-        )
-        ctk.CTkEntry(form_grid, textvariable=self.mod_id_var).grid(
-            row=0, column=1, sticky="ew", pady=(0, 8)
-        )
-        ctk.CTkLabel(form_grid, text="Parent Mod", width=96, anchor="w").grid(
-            row=0, column=2, sticky="w", padx=(16, 0), pady=(0, 8)
-        )
-        ctk.CTkEntry(form_grid, textvariable=self.parent_mod_var).grid(
-            row=0, column=3, sticky="ew", pady=(0, 8)
-        )
-
-        ctk.CTkLabel(form_grid, text="Name", width=120, anchor="w").grid(
-            row=1, column=0, sticky="w", pady=(0, 8)
-        )
-        ctk.CTkEntry(form_grid, textvariable=self.name_var).grid(
-            row=1, column=1, sticky="ew", pady=(0, 8)
-        )
-        ctk.CTkLabel(form_grid, text="Author", width=96, anchor="w").grid(
-            row=1, column=2, sticky="w", padx=(16, 0), pady=(0, 8)
-        )
-        author_entry = ctk.CTkEntry(form_grid, textvariable=self.author_var)
-        author_entry.grid(row=1, column=3, sticky="ew", pady=(0, 8))
-        Tooltip(author_entry, "Comma-separated authors for mod.info")
-
-        ctk.CTkLabel(form_grid, text="Workshop Poster", width=120, anchor="w").grid(
-            row=2, column=0, sticky="w"
-        )
-        poster_row = ctk.CTkFrame(form_grid, fg_color="transparent")
-        poster_row.grid(row=2, column=1, rowspan=2, sticky="nsw")
-        self.poster_top_preview = ctk.CTkButton(
-            poster_row,
-            text="",
-            width=84,
-            height=80,
-            corner_radius=6,
-            border_width=1,
-            fg_color=("#2f3742", "#2f3742"),
-            hover_color=("#3a4250", "#3a4250"),
-            command=self.pick_poster,
-        )
-        self.poster_top_preview.pack(side="left", padx=(0, 8), pady=2)
-        self.poster_top_preview.bind("<Button-3>", self.on_poster_preview_right_click)
-        ctk.CTkLabel(poster_row, textvariable=self.poster_var, anchor="w").pack(
-            side="left"
-        )
-        self.poster_add_name_checkbox = ctk.CTkCheckBox(
-            poster_row,
-            text="",
-            width=20,
-            variable=self.poster_add_name_var,
-            command=lambda: self._update_top_poster_preview(self.poster_path),
-        )
-        self.poster_add_name_checkbox.pack(side="left", padx=(8, 0))
-        Tooltip(self.poster_add_name_checkbox, "Add Name to Poster (Workshop Only)")
-
-        ctk.CTkLabel(form_grid, text=".ogg Output:", width=96, anchor="w").grid(
-            row=2, column=2, sticky="w", padx=(16, 0)
-        )
-        self.audio_source_button = ctk.CTkButton(
-            form_grid,
-            text=self.audio_status_var.get(),
-            width=180,
-            command=self.pick_audio_source,
-        )
-        self.audio_source_button.grid(row=2, column=3, sticky="ew")
-
-        controls = ctk.CTkFrame(left)
-        controls.pack(fill="x", padx=8, pady=(0, 8))
-
-        controls_row = ctk.CTkFrame(controls, fg_color="transparent")
-        controls_row.pack(fill="x", padx=8, pady=(6, 8))
-
-        btn_refresh = ctk.CTkButton(
-            controls_row, text="\u21bb", width=40, command=self.manual_refresh_songs
-        )
-        btn_refresh.pack(side="left", padx=(0, 6))
-        Tooltip(btn_refresh, "Refresh Songs")
-
-        btn_convert = ctk.CTkButton(
-            controls_row, text="\u21c4", width=40, command=self.convert_audio
-        )
-        btn_convert.pack(side="left", padx=(0, 6))
-        Tooltip(btn_convert, "Convert Songs")
-        btn_save = ctk.CTkButton(
-            controls_row, text="\U0001f4be", width=40, command=self.menu_save
-        )
-        btn_save.pack(side="left", padx=(0, 6))
-        Tooltip(btn_save, "Save Project")
-        btn_load = ctk.CTkButton(
-            controls_row, text="\U0001f4c1", width=40, command=self.menu_load
-        )
-        btn_load.pack(side="left", padx=(0, 6))
-        Tooltip(btn_load, "Load Project")
-
-        btn_poster = ctk.CTkButton(
-            controls_row, text="\u25a7", width=40, command=self.apply_poster_to_all
-        )
-        btn_poster.pack(side="left", padx=(0, 6))
-        Tooltip(btn_poster, "Apply Poster To All")
-
-        btn_default = ctk.CTkButton(
-            controls_row, text="\u25a3", width=40, command=self.apply_default_to_all
-        )
-        btn_default.pack(side="left", padx=(0, 6))
-        Tooltip(btn_default, "Apply Mod Default to All (Random Textures)")
-
-        cassette_switch_wrap = ctk.CTkFrame(controls_row, fg_color="transparent")
-        cassette_switch_wrap.pack(side="left", padx=(20, 8))
-        if self.cassette_switch_icon is not None:
-            ctk.CTkLabel(
-                cassette_switch_wrap, text="", image=self.cassette_switch_icon
-            ).pack(side="left", padx=(0, 6))
-        else:
-            ctk.CTkLabel(cassette_switch_wrap, text="Cass").pack(
-                side="left", padx=(0, 6)
-            )
-        self.bulk_cassette_switch = ctk.CTkSwitch(
-            cassette_switch_wrap,
-            text="",
-            width=44,
-            switch_width=36,
-            switch_height=18,
-            variable=self.bulk_cassette_var,
-            command=lambda: self.bulk_set(
-                "cassette", bool(self.bulk_cassette_var.get())
-            ),
-        )
-        self.bulk_cassette_switch.pack(side="left")
-        Tooltip(self.bulk_cassette_switch, "Toggle All Cassettes")
-
-        vinyl_switch_wrap = ctk.CTkFrame(controls_row, fg_color="transparent")
-        vinyl_switch_wrap.pack(side="left", padx=(0, 22))
-        if self.vinyl_switch_icon is not None:
-            ctk.CTkLabel(vinyl_switch_wrap, text="", image=self.vinyl_switch_icon).pack(
-                side="left", padx=(0, 6)
-            )
-        else:
-            ctk.CTkLabel(vinyl_switch_wrap, text="Vinyl").pack(side="left", padx=(0, 6))
-        self.bulk_vinyl_switch = ctk.CTkSwitch(
-            vinyl_switch_wrap,
-            text="",
-            width=44,
-            switch_width=36,
-            switch_height=18,
-            variable=self.bulk_vinyl_var,
-            command=lambda: self.bulk_set("vinyl", bool(self.bulk_vinyl_var.get())),
-        )
-        self.bulk_vinyl_switch.pack(side="left")
-        Tooltip(self.bulk_vinyl_switch, "Toggle All Vinyls")
-
-        self.global_vinyl_mask_button = ctk.CTkButton(
-            controls_row,
-            text="\u25cf Inner",
-            width=96,
-            command=self.toggle_global_vinyl_mask,
-        )
-        self.global_vinyl_mask_button.pack(side="left", padx=(0, 6))
-        Tooltip(self.global_vinyl_mask_button, "Toggle Vinyl Mask")
-
-        btn_mix = ctk.CTkButton(
-            controls_row,
-            text="\u266b Mixtape",
-            width=104,
-            command=self.open_song_builder_popup,
-        )
-        btn_mix.pack(side="left", padx=(0, 6))
-        Tooltip(btn_mix, "Create Mix")
-
-        ctk.CTkButton(
-            controls_row,
-            text="Build",
-            width=96,
-            command=self.build_pack,
-            font=ctk.CTkFont(weight="bold"),
-        ).pack(side="right", padx=(6, 0))
-        self._refresh_global_vinyl_mask_button()
-
-        songs = ctk.CTkFrame(left)
-        songs.pack(fill="both", expand=True, padx=8, pady=8)
-
-        filter_row = ctk.CTkFrame(songs, fg_color="transparent")
-        filter_row.pack(fill="x", padx=8, pady=(8, 0))
-        self.filter_entry = ctk.CTkEntry(
-            filter_row, textvariable=self.filter_var, placeholder_text="Filter songs..."
-        )
-        self.filter_entry.pack(fill="x", expand=True)
-        self.filter_entry.bind("<KeyRelease>", self.on_filter_change)
-
-        table_wrap = ctk.CTkFrame(songs, fg_color="transparent")
-        table_wrap.pack(fill="both", expand=True)
-
-        cols = ("source", "preview", "status", "cassette", "vinyl", "bside", "cover")
-        self.tree = ttk.Treeview(
-            table_wrap, columns=cols, show="headings", height=14, selectmode="extended"
-        )
-
-        style = ttk.Style()
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
-        style.configure(
-            "Treeview",
-            rowheight=24,
-            font=("Segoe UI Emoji", 11),
-            background="#262b33",
-            fieldbackground="#262b33",
-            foreground="#e6ebf2",
-        )
-        style.map(
-            "Treeview",
-            background=[("selected", "#355d8c")],
-            foreground=[("selected", "#f5f8ff")],
-        )
-        style.configure(
-            "Treeview.Heading",
-            font=("Segoe UI", 10, "bold"),
-            background="#313844",
-            foreground="#d8dee8",
-            relief="flat",
-            borderwidth=0,
-        )
-        style.map(
-            "Treeview.Heading",
-            background=[("active", "#3a4250")],
-            foreground=[("active", "#c7ceda")],
-        )
-
-        for col, text, w in (
-            ("source", "Song", 330),
-            ("preview", "", 40),
-            ("status", "Status", 120),
-            ("cassette", "Cass", 60),
-            ("vinyl", "Vinyl", 60),
-            ("bside", "B-Side", 140),
-            ("cover", "Item Image", 180),
-        ):
-            self.tree.heading(
-                col, text=text, command=lambda c=col: self.sort_by_column(c)
-            )
-            self.tree.column(col, width=w, anchor="w")
-
-        self.tree.tag_configure("odd", background="#2b3038", foreground="#e6ebf2")
-        self.tree.tag_configure("even", background="#252a32", foreground="#e6ebf2")
-        self.tree.bind("<<TreeviewSelect>>", self.on_tree_select)
-        self.tree.bind("<Button-1>", self.on_tree_click)
-        self.tree.bind("<Double-1>", self.on_tree_double_click)
-        self.tree.bind("<Button-3>", self.on_tree_right_click)
-        self.tree.bind("<Delete>", self.on_delete_key)
-        self.tree.bind("<Control-KeyPress>", self._on_tree_ctrl_key, add="+")
-        self.tree.bind("<ButtonRelease-1>", self.on_tree_release)
-        self.tree.bind("<Motion>", self.on_tree_motion)
-        self.tree.bind("<Leave>", self.on_tree_leave)
-
-        yscroll = ttk.Scrollbar(table_wrap, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=yscroll.set)
-        self.tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(8, 8))
-        yscroll.pack(side="right", fill="y", pady=(8, 8), padx=(0, 8))
-
-        song_actions = ctk.CTkFrame(songs, fg_color="transparent")
-        song_actions.configure(height=40)
-        song_actions.pack_propagate(False)
-        song_actions.pack(fill="x", padx=8, pady=(0, 4))
-        self.add_song_button = ctk.CTkButton(
-            song_actions, text="+", width=34, height=34, command=self.add_song_files
-        )
-        self.add_song_button.pack(side="left")
-        Tooltip(self.add_song_button, "Add Song(s)")
-        self.remove_song_button = ctk.CTkButton(
-            song_actions,
-            text="-",
-            width=34,
-            height=34,
-            command=self.remove_selected_songs,
-        )
-        self.remove_song_button.pack(side="left", padx=(6, 0))
-        Tooltip(self.remove_song_button, "Remove Song")
-        self.move_song_up_button = ctk.CTkButton(
-            song_actions,
-            text="\u2191",
-            width=34,
-            height=34,
-            command=self.move_selected_songs_up,
-        )
-        self.move_song_up_button.pack(side="left", padx=(6, 0))
-        Tooltip(self.move_song_up_button, "Move Up")
-        self.move_song_down_button = ctk.CTkButton(
-            song_actions,
-            text="\u2193",
-            width=34,
-            height=34,
-            command=self.move_selected_songs_down,
-        )
-        self.move_song_down_button.pack(side="left", padx=(6, 0))
-        Tooltip(self.move_song_down_button, "Move Down")
-
-        self.preview_title_label = ctk.CTkLabel(
-            right, text="Build Preview", font=ctk.CTkFont(size=16, weight="bold")
-        )
-        self.preview_title_label.pack(anchor="w", padx=10, pady=(10, 4))
-        self.progress_bar = ctk.CTkProgressBar(right, variable=self.build_progress_var)
-        self.progress_bar.pack(fill="x", padx=10, pady=(0, 4))
-        self.progress_bar.set(0)
-        self.preview_scroll = ctk.CTkScrollableFrame(right)
-        self.preview_scroll.pack(fill="both", expand=True, padx=10, pady=(0, 8))
-
-        ctk.CTkLabel(right, textvariable=self.status_var, anchor="w").pack(
-            fill="x", padx=10, pady=(0, 8)
-        )
-        complete = ctk.CTkFrame(right)
-        complete.pack(fill="x", padx=10, pady=(0, 10))
-        ctk.CTkLabel(complete, text="Completion").pack(anchor="w", padx=8, pady=(8, 2))
-        complete_buttons = ctk.CTkFrame(complete, fg_color="transparent")
-        complete_buttons.pack(padx=8, pady=(4, 10), fill="x")
-        ctk.CTkButton(
-            complete_buttons, text="Open Output Folder", command=self.open_output_folder
-        ).pack(fill="x", pady=(0, 6))
-        ctk.CTkButton(
-            complete_buttons, text="Copy to Workshop", command=self.copy_to_workshop
-        ).pack(fill="x", pady=(0, 6))
-        ctk.CTkButton(complete_buttons, text="Clear", command=self.clear_preview).pack(
-            fill="x"
-        )
-
-    def _build_menu_bar(self) -> None:
-        self.menu_bar = tk.Menu(self)
-        self.file_menu = tk.Menu(self.menu_bar, tearoff=0)
-        self.file_menu.add_command(label="New", command=self.clear_preview)
-        self.file_menu.add_separator()
-        self.file_menu.add_command(
-            label="Save", accelerator="Ctrl+S", command=self.menu_save
-        )
-        self.file_menu.add_command(
-            label="Load", accelerator="Ctrl+O", command=self.menu_load
-        )
-        self.file_menu.add_command(label="Save As", command=self.menu_save_as)
-        self.recent_menu = tk.Menu(self.file_menu, tearoff=0)
-        self.file_menu.add_cascade(label="Recent", menu=self.recent_menu)
-        self.file_menu.add_separator()
-        self.file_menu.add_command(label="Exit", command=self.on_close)
-        self._refresh_recent_menu()
-        self.menu_bar.add_cascade(label="File", menu=self.file_menu)
-        self.menu_bar.add_command(
-            label="Create Mix", command=self.open_song_builder_popup
-        )
-        self.configure(menu=self.menu_bar)
-
     def _bind_shortcuts(self) -> None:
         self.bind_all("<Control-s>", self._on_ctrl_s, add="+")
         self.bind_all("<Control-S>", self._on_ctrl_s, add="+")
@@ -621,6 +240,61 @@ class SimpleMoozicBuilderUI(
         self._save_last_session_state()
         self.destroy()
 
+    def report_callback_exception(self, exc, val, tb):
+        log_path = _write_crash_log(exc, val, tb, context="Tk callback exception")
+        try:
+            messagebox.showerror(
+                "Unexpected Error",
+                f"An unexpected error occurred.\n\nA crash log was written to:\n{log_path}",
+                parent=self,
+            )
+        except Exception:
+            pass
+
+    def _apply_window_icon(self, window: tk.Misc) -> None:
+        if getattr(window, "_smb_icon_applied", False):
+            return
+        base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        icon_ico = base_dir / "icon.ico"
+        if icon_ico.exists():
+            try:
+                window.iconbitmap(default=str(icon_ico))
+                setattr(window, "_smb_icon_applied", True)
+            except Exception:
+                pass
+        # Apply iconphoto only once to the main window for sharper taskbar rendering.
+        # Avoiding repeated/popup iconphoto calls prevents native Tk instability.
+        if window is self and not self._window_icon_images and icon_ico.exists():
+            try:
+                ico_img = Image.open(icon_ico).convert("RGBA")
+                for size in (256, 128, 64, 48, 40, 32, 24, 20, 16):
+                    im = ico_img.resize((size, size), Image.LANCZOS)
+                    self._window_icon_images.append(ImageTk.PhotoImage(im))
+                if self._window_icon_images:
+                    self._window_icon_image = self._window_icon_images[0]
+                    self.iconphoto(True, *self._window_icon_images)
+            except Exception:
+                pass
+
+    def _guard_popup_default_ctk_icon_reset(self, popup: tk.Misc) -> None:
+        if sys.platform.startswith("win") is False:
+            return
+        try:
+            original_iconbitmap = popup.iconbitmap
+        except Exception:
+            return
+
+        def guarded_iconbitmap(bitmap=None, default=None):
+            blob = f"{bitmap}|{default}"
+            if "CustomTkinter_icon_Windows.ico" in blob:
+                return None
+            return original_iconbitmap(bitmap, default)
+
+        try:
+            popup.iconbitmap = guarded_iconbitmap  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
     def _update_selection_status_hint(self) -> None:
         if self.preview_proc is not None:
             return
@@ -658,194 +332,6 @@ class SimpleMoozicBuilderUI(
         if self.cover_root.exists():
             return self.cover_root
         return Path.home()
-
-    def _song_status_for_paths(self, source: Path, ogg: Path) -> tuple[str, str]:
-        if source.suffix.lower() == ".ogg":
-            return "ready", "source ogg"
-        if not ogg.exists():
-            return "needs convert", "not converted"
-        try:
-            src_mtime = source.stat().st_mtime
-            ogg_mtime = ogg.stat().st_mtime
-            if ogg_mtime >= src_mtime:
-                return "ready", "up-to-date"
-            return "stale", "source newer"
-        except Exception:
-            return "ready", "up-to-date"
-
-    def _register_linked_song(self, source_file: Path) -> str | None:
-        src = source_file.resolve()
-        if not src.exists() or not src.is_file():
-            return None
-        if src.suffix.lower() not in {
-            ".ogg",
-            ".mp3",
-            ".wav",
-            ".flac",
-            ".m4a",
-            ".aac",
-            ".wma",
-        }:
-            return None
-
-        cache_root = audio_cache_root(self.audio_dir_active.resolve())
-        ogg_name = src.name if src.suffix.lower() == ".ogg" else f"{src.stem}.ogg"
-        key = ogg_name
-        cfg = self.track_settings.setdefault(key, {})
-        cfg["source_path"] = str(src)
-        cfg["cached_ogg_path"] = str(cache_root / ogg_name)
-        self.excluded_oggs.discard(key)
-        return key
-
-    def _move_song_to_bottom(self, song_name: str) -> None:
-        idx = next(
-            (
-                i
-                for i, row in enumerate(self.track_rows)
-                if row["ogg"].name == song_name
-            ),
-            None,
-        )
-        if idx is None:
-            return
-        row = self.track_rows.pop(idx)
-        self.track_rows.append(row)
-        self._redraw_tree()
-
-    def add_song_files(self) -> None:
-        selected = filedialog.askopenfilenames(
-            title="Add Song(s)",
-            filetypes=[
-                ("Audio", "*.ogg *.mp3 *.wav *.flac *.m4a *.aac *.wma"),
-                ("All files", "*.*"),
-            ],
-            initialdir=str(self._audio_file_dialog_initial_dir()),
-            parent=self,
-        )
-        if not selected:
-            return
-        added_names: list[str] = []
-        for p in selected:
-            key = self._register_linked_song(Path(p))
-            if key:
-                added_names.append(key)
-        if selected:
-            self.last_song_pick_dir = Path(selected[0]).resolve().parent
-        self.refresh_songs()
-        for name in added_names:
-            self._move_song_to_bottom(name)
-        self.status_var.set(f"Added {len(added_names)} song file(s)")
-
-    def _move_selected_rows(self, direction: int) -> None:
-        selected = list(self.tree.selection())
-        if not selected:
-            return
-        order = [row["ogg"].name for row in self.track_rows]
-        if direction < 0:
-            for key in sorted(selected, key=lambda k: order.index(k)):
-                idx = order.index(key)
-                if idx > 0:
-                    order[idx], order[idx - 1] = order[idx - 1], order[idx]
-        else:
-            for key in sorted(selected, key=lambda k: order.index(k), reverse=True):
-                idx = order.index(key)
-                if idx < len(order) - 1:
-                    order[idx], order[idx + 1] = order[idx + 1], order[idx]
-        rank = {name: i for i, name in enumerate(order)}
-        self.track_rows.sort(key=lambda row: rank.get(row["ogg"].name, len(rank)))
-        self._redraw_tree()
-        for key in selected:
-            if key in self.tree.get_children():
-                self.tree.selection_add(key)
-
-    def move_selected_songs_up(self) -> None:
-        self._move_selected_rows(-1)
-
-    def move_selected_songs_down(self) -> None:
-        self._move_selected_rows(1)
-
-    def open_selected_file_location(self, row_key: str | None = None) -> None:
-        selected = self._selected_keys()
-        key = row_key or (selected[0] if selected else None)
-        if not key:
-            return
-        row = next((r for r in self.track_rows if r["ogg"].name == key), None)
-        if not row:
-            return
-        target_file = row["ogg"] if row["ogg"].exists() else row["source"]
-        if not target_file.exists():
-            return
-        try:
-            target_str = str(target_file.resolve())
-            if sys.platform.startswith("win"):
-                subprocess.Popen(["explorer.exe", "/select,", target_str])
-            elif sys.platform.startswith("darwin"):
-                subprocess.Popen(["open", "-R", target_str])
-            else:  # Linux / Unix
-                subprocess.Popen(["xdg-open", str(target_file.parent)])
-        except Exception:
-            target = target_file.parent
-            if target.exists():
-                os.startfile(str(target))
-
-    def clear_selected_posters(self) -> None:
-        selected = self._selected_keys()
-        if not selected:
-            return
-        for key in selected:
-            self.track_settings.setdefault(key, {})["cover"] = None
-        self._redraw_tree()
-        self.status_var.set(f"Cleared poster on {len(selected)} song(s)")
-
-    def clear_selected_b_sides(self) -> None:
-        selected = self._selected_keys()
-        if not selected:
-            return
-        for key in selected:
-            self.track_settings.setdefault(key, {})["b_side"] = None
-        self._redraw_tree()
-        self.status_var.set(f"Cleared B-side on {len(selected)} song(s)")
-
-    def convert_selected_songs(self) -> None:
-        selected = self._selected_keys()
-        if not selected:
-            return
-        converted = 0
-        errors = 0
-        for key in selected:
-            row = next((r for r in self.track_rows if r["ogg"].name == key), None)
-            if not row:
-                continue
-            try:
-                entry = convert_single_audio_file(
-                    row["source"], self.audio_dir_active, force=True
-                )
-                row["status"] = entry.status
-                row["detail"] = entry.detail
-                converted += 1
-            except Exception:
-                errors += 1
-        self.refresh_songs()
-        for key in selected:
-            if key in self.tree.get_children():
-                self.tree.selection_add(key)
-        if errors:
-            self.status_var.set(f"Converted {converted} song(s), {errors} failed")
-        else:
-            self.status_var.set(f"Converted {converted} song(s)")
-
-    def remove_selected_songs(self) -> None:
-        selected = self._selected_keys()
-        if not selected:
-            return
-        for key in selected:
-            self.excluded_oggs.add(key)
-            self.track_settings.pop(key, None)
-        self.track_rows = [
-            r for r in self.track_rows if r["ogg"].name not in self.excluded_oggs
-        ]
-        self._redraw_tree()
-        self.status_var.set(f"Removed {len(selected)} song(s) from list")
 
     def open_song_builder_popup(self) -> None:
         MixBuilderPopup(self)
@@ -933,236 +419,6 @@ class SimpleMoozicBuilderUI(
         except Exception:
             self.poster_top_preview.configure(text="Poster", image=None)
             self.poster_thumb_top = None
-
-    def manual_refresh_songs(self) -> None:
-        self.refresh_songs()
-
-    def refresh_songs(self) -> None:
-        self.audio_dir_active = self._pick_active_audio_dir()
-        prev_order = [row["ogg"].name for row in self.track_rows]
-        prev_order_map = {name: idx for idx, name in enumerate(prev_order)}
-        rows = refresh_song_catalog(self.audio_dir_active)
-        row_map = {r.ogg.name: r for r in rows}
-        _, cache_root = ensure_audio_workspace(self.audio_dir_active.resolve())
-        for key, cfg in self.track_settings.items():
-            source_raw = cfg.get("source_path")
-            if not source_raw or key in row_map:
-                continue
-            src = Path(source_raw)
-            if not src.exists() or not src.is_file():
-                continue
-            ogg = src if src.suffix.lower() == ".ogg" else (cache_root / key)
-            status, detail = self._song_status_for_paths(src, ogg)
-            row_map[key] = AudioTrackEntry(
-                source=src, ogg=ogg, status=status, detail=detail
-            )
-        merged_rows = list(row_map.values())
-        if prev_order_map:
-            merged_rows.sort(
-                key=lambda r: (
-                    0 if r.ogg.name in prev_order_map else 1,
-                    prev_order_map.get(r.ogg.name, 10**9),
-                    r.source.name.lower(),
-                )
-            )
-        all_keys = {r.ogg.name for r in merged_rows}
-        if self.excluded_oggs:
-            self.excluded_oggs = {k for k in self.excluded_oggs if k in all_keys}
-
-        visible_rows = [
-            {"source": r.source, "ogg": r.ogg, "status": r.status, "detail": r.detail}
-            for r in merged_rows
-            if r.ogg.name not in self.excluded_oggs
-        ]
-
-        self.track_rows = visible_rows
-
-        for row in self.track_rows:
-            key = row["ogg"].name
-            if key not in self.track_settings:
-                self.track_settings[key] = {
-                    "cassette": True,
-                    "vinyl": True,
-                    "cover": None,
-                    "b_side": None,
-                    "display_name": None,
-                    "vinyl_art_placement": self.global_vinyl_mask_var.get(),
-                    "source_path": str(row["source"]),
-                    "cached_ogg_path": str(row["ogg"]),
-                }
-            else:
-                cfg = self.track_settings[key]
-                cfg["source_path"] = str(row["source"])
-                cfg["cached_ogg_path"] = str(row["ogg"])
-                cover = cfg.get("cover")
-                if cover and not Path(cover).exists():
-                    cfg["cover"] = None
-                b_side = cfg.get("b_side")
-                if b_side and not Path(b_side).exists():
-                    cfg["b_side"] = None
-
-        self._redraw_tree()
-        self.status_var.set(f"Loaded {len(self.track_rows)} songs")
-
-    def _fuzzy_match(self, text: str, query: str) -> bool:
-        t = (text or "").lower()
-        q = (query or "").strip().lower()
-        if not q:
-            return True
-        if q in t:
-            return True
-        pos = 0
-        for ch in q:
-            pos = t.find(ch, pos)
-            if pos < 0:
-                return False
-            pos += 1
-        return True
-
-    def _visible_rows(self) -> list[dict]:
-        q = self.filter_var.get()
-        if not q.strip():
-            return list(self.track_rows)
-        visible: list[dict] = []
-        for row in self.track_rows:
-            cfg = self.track_settings.get(row["ogg"].name, {})
-            song = str(cfg.get("display_name") or row["source"].name)
-            if self._fuzzy_match(song, q):
-                visible.append(row)
-        return visible
-
-    def on_filter_change(self, _event=None) -> None:
-        self._redraw_tree()
-
-    def _selected_keys(self, fallback_row_id: str | None = None) -> list[str]:
-        selected = list(self.tree.selection())
-        if fallback_row_id and fallback_row_id not in selected:
-            selected = [fallback_row_id]
-        return selected
-
-    def _redraw_tree(self) -> None:
-        prev_selected = [iid for iid in self.tree.selection() if iid]
-        for iid in self.tree.get_children():
-            self.tree.delete(iid)
-        seen_iids: set[str] = set()
-        for i, row in enumerate(self._visible_rows()):
-            key = row["ogg"].name
-            if key in seen_iids:
-                continue
-            seen_iids.add(key)
-            cfg = self.track_settings.get(key, {})
-            song_label = str(
-                cfg.get("display_name")
-                or (row["ogg"].name if row["ogg"].exists() else row["source"].name)
-            )
-            cover = cfg.get("cover")
-            if cover:
-                cover_path = Path(cover)
-                if self.poster_path and cover_path == self.poster_path:
-                    cover_text = "(poster override)"
-                else:
-                    cover_text = cover_path.name
-            else:
-                cover_text = "(mod default)"
-            b_side = cfg.get("b_side")
-            if b_side:
-                b_side_text = Path(b_side).name
-            else:
-                b_side_text = ""
-            tag = "even" if i % 2 == 0 else "odd"
-            self.tree.insert(
-                "",
-                "end",
-                iid=key,
-                values=(
-                    row["ogg"].name if row["ogg"].exists() else row["source"].name,
-                    # source column is editable display label, not source-file rename
-                    "\U0001f50a",
-                    row["status"],
-                    "\u2713" if cfg.get("cassette") else "",
-                    "\u2713" if cfg.get("vinyl") else "",
-                    b_side_text,
-                    cover_text,
-                ),
-                tags=(tag,),
-            )
-            self.tree.set(key, "source", song_label)
-        if prev_selected:
-            keep = [iid for iid in prev_selected if self.tree.exists(iid)]
-            if keep:
-                try:
-                    self.tree.selection_set(keep)
-                except Exception:
-                    pass
-        self._refresh_bulk_switches()
-
-    def apply_global_vinyl_mask(self, value: str | None = None) -> None:
-        mask = (value or self.global_vinyl_mask_var.get() or "inside").strip().lower()
-        if mask not in ("inside", "outside"):
-            mask = "inside"
-        self.global_vinyl_mask_var.set(mask)
-        self._refresh_global_vinyl_mask_button()
-        for cfg in self.track_settings.values():
-            cfg["vinyl_art_placement"] = mask
-        self._redraw_tree()
-
-    def toggle_global_vinyl_mask(self) -> None:
-        cur = (self.global_vinyl_mask_var.get() or "inside").strip().lower()
-        nxt = "outside" if cur == "inside" else "inside"
-        self.apply_global_vinyl_mask(nxt)
-
-    def _refresh_global_vinyl_mask_button(self) -> None:
-        if not hasattr(self, "global_vinyl_mask_button"):
-            return
-        cur = (self.global_vinyl_mask_var.get() or "inside").strip().lower()
-        label = "\u25c9 Outer" if cur == "outside" else "\u25cf Inner"
-        self.global_vinyl_mask_button.configure(text=label)
-
-    def sort_by_column(self, col: str) -> None:
-        asc = not self.sort_state.get(col, True)
-        self.sort_state[col] = asc
-
-        def k(row: dict):
-            key = row["ogg"].name
-            cfg = self.track_settings.get(key, {})
-            if col == "source":
-                return row["source"].name.lower()
-            if col == "status":
-                return row["status"].lower()
-            if col == "cassette":
-                return 1 if cfg.get("cassette") else 0
-            if col == "vinyl":
-                return 1 if cfg.get("vinyl") else 0
-            if col == "bside":
-                return 1 if cfg.get("b_side") else 0
-            if col == "cover":
-                cover = cfg.get("cover")
-                return Path(cover).name.lower() if cover else ""
-            return row["source"].name.lower()
-
-        self.track_rows.sort(key=k, reverse=not asc)
-        self._redraw_tree()
-
-    def bulk_set(self, key: str, value: bool) -> None:
-        for name in self.track_settings:
-            self.track_settings[name][key] = value
-            if key == "vinyl" and not value:
-                self.track_settings[name]["vinyl_art_placement"] = (
-                    self.global_vinyl_mask_var.get()
-                )
-        self._redraw_tree()
-
-    def _refresh_bulk_switches(self) -> None:
-        if not self.track_settings:
-            return
-        self.bulk_cassette_var.set(
-            all(
-                bool(cfg.get("cassette", False)) for cfg in self.track_settings.values()
-            )
-        )
-        self.bulk_vinyl_var.set(
-            all(bool(cfg.get("vinyl", False)) for cfg in self.track_settings.values())
-        )
 
     def apply_poster_to_all(self) -> None:
         if self.poster_path is None:
