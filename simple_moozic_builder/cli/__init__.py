@@ -1,4 +1,9 @@
-"""Command-line interface."""
+"""Command-line interface.
+
+Note: ``parse_args`` and ``main`` are intentionally NOT re-exported here to
+avoid a circular import (cli.main imports from build, which imports from
+cli.interactive).  Import them directly from ``cli.main`` when needed.
+"""
 
 from .interactive import (
     _parse_yes_no,
@@ -8,7 +13,6 @@ from .interactive import (
     _prompt_path,
     _prompt_text,
 )
-from .main import parse_args, main
 
 __all__ = [
     "_parse_yes_no",
@@ -17,6 +21,4 @@ __all__ = [
     "_resolve_cover_choice",
     "_prompt_path",
     "_prompt_text",
-    "parse_args",
-    "main",
 ]
